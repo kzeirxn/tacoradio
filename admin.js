@@ -1,7 +1,7 @@
 'use strict';
 
-// Station admin: skip songs, reorder or remove requests, see who's listening, upload music and
-// see the stats. Loaded by app.js only when someone opens it, and only works with the admin password.
+// Station admin: skip songs, reorder or remove requests, browse the whole library and queue
+// anything from it, see who's listening, upload music and see the stats. Loaded by app.js only when someone opens it, and only works with the admin password.
 (() => {
   const TOKEN_KEY = 'taco-admin-token';
   // Uploads go in pieces of 4 MB, or under 1 MB if the proxy turns big ones away, three files at a time
@@ -21,6 +21,8 @@
   let busy = false;
   let uploadKind = 'song';
   let topKind = 'most_played';
+  let updatedAt = 0; // when the status last came back (ms)
+  let ticker = null; // the on-air progress and "updated" labels, every second
   const uploads = []; // { file, kind, state, received, message, tone, result, el }
   let chunkSize = BIG_CHUNK;
 
@@ -46,6 +48,12 @@
     up: 'M12 5.6a1 1 0 0 1 .7.3l6 6a1 1 0 0 1-1.4 1.4L12 8 6.7 13.3a1 1 0 0 1-1.4-1.4l6-6a1 1 0 0 1 .7-.3z',
     down: 'M5.3 10.7a1 1 0 0 1 1.4 0L12 16l5.3-5.3a1 1 0 1 1 1.4 1.4l-6 6a1 1 0 0 1-1.4 0l-6-6a1 1 0 0 1 0-1.4z',
     skip: 'M5 6.2v11.6a1 1 0 0 0 1.55.83L15 13v4.8a1 1 0 1 0 2 0V6.2a1 1 0 1 0-2 0V11L6.55 5.37A1 1 0 0 0 5 6.2z',
+    plus: 'M12 4a1 1 0 0 1 1 1v6h6a1 1 0 1 1 0 2h-6v6a1 1 0 1 1-2 0v-6H5a1 1 0 1 1 0-2h6V5a1 1 0 0 1 1-1z',
+    next: 'M5 5a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1zm7 3a1 1 0 0 1 .7.3l5 5a1 1 0 0 1-1.4 1.4L13 11.4V19a1 1 0 1 1-2 0v-7.6l-3.3 3.3a1 1 0 0 1-1.4-1.4l5-5A1 1 0 0 1 12 8z',
+    shuffle: 'M16.3 3.3a1 1 0 0 1 1.4 0l3 3a1 1 0 0 1 0 1.4l-3 3a1 1 0 0 1-1.4-1.4L17.6 8H16c-1.4 0-2.4.6-3.3 1.8l-4.1 5.6A6 6 0 0 1 3.9 18H3a1 1 0 1 1 0-2h.9a4 4 0 0 0 3.1-1.8l4.1-5.6A6 6 0 0 1 16 6h1.6l-1.3-1.3a1 1 0 0 1 0-1.4zM3 6h.9a6 6 0 0 1 4.3 1.9 1 1 0 0 1-1.5 1.4A4 4 0 0 0 3.9 8H3a1 1 0 1 1 0-2zm13.3 7.3a1 1 0 0 1 1.4 0l3 3a1 1 0 0 1 0 1.4l-3 3a1 1 0 0 1-1.4-1.4l1.3-1.3H16a6 6 0 0 1-4.3-1.9 1 1 0 0 1 1.5-1.4A4 4 0 0 0 16 16h1.6l-1.3-1.3a1 1 0 0 1 0-1.4z',
+    refresh: 'M12 4a8 8 0 0 1 7.4 5H17a1 1 0 1 0 0 2h4a1 1 0 0 0 1-1V6a1 1 0 1 0-2 0v1.4A10 10 0 0 0 2.05 11a1 1 0 1 0 2 .2A8 8 0 0 1 12 4zm9.05 8.9a1 1 0 0 0-1.1.9A8 8 0 0 1 4.6 15H7a1 1 0 1 0 0-2H3a1 1 0 0 0-1 1v4a1 1 0 1 0 2 0v-1.4a10 10 0 0 0 17.95-3.6 1 1 0 0 0-.9-1.1z',
+    dice: 'M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zm0 2a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H6zm2.5 2a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm7 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM12 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM8.5 14a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm7 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z',
+    download: 'M12 3a1 1 0 0 1 1 1v8.6l2.3-2.3a1 1 0 0 1 1.4 1.4l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 0 1 1.4-1.4l2.3 2.3V4a1 1 0 0 1 1-1zM5 14a1 1 0 0 1 1 1v3h12v-3a1 1 0 1 1 2 0v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a1 1 0 0 1 1-1z',
     upload: 'M12 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-1.4 1.4L13 6.4V15a1 1 0 1 1-2 0V6.4L8.7 8.7a1 1 0 0 1-1.4-1.4l4-4A1 1 0 0 1 12 3zM5 14a1 1 0 0 1 1 1v3h12v-3a1 1 0 1 1 2 0v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a1 1 0 0 1 1-1z',
   };
 
@@ -125,6 +133,7 @@
     isOpen = false;
     clearInterval(statusTimer);
     clearInterval(statsTimer);
+    clearInterval(ticker);
     view.classList.remove('open');
     document.body.classList.remove('admin-open');
     if (!fromHistory) {
@@ -138,7 +147,18 @@
   }
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && isOpen && !event.defaultPrevented) close(false);
+    if (!isOpen || event.defaultPrevented) return;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName);
+    if (event.key === 'Escape') {
+      // First Escape clears a search being typed in; the next closes the page
+      if (typing && document.activeElement.type === 'search' && document.activeElement.value) return;
+      close(false);
+    } else if (event.key === '/' && !typing && token && lib.search) {
+      // "/" jumps to the library search, as on most sites with one
+      event.preventDefault();
+      lib.search.focus();
+      lib.search.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
   });
 
   function signOut(message) {
@@ -148,24 +168,41 @@
     try { localStorage.removeItem(TOKEN_KEY); } catch { /* storage unavailable */ }
     clearInterval(statusTimer);
     clearInterval(statsTimer);
+    clearInterval(ticker);
     render(message);
   }
 
   // Status every 5 seconds while open (and on screen); stats every minute
   async function refresh() {
+    loadLibrary();
     await Promise.all([loadStatus(), loadStats()]);
     clearInterval(statusTimer);
     clearInterval(statsTimer);
+    clearInterval(ticker);
     statusTimer = setInterval(() => { if (!document.hidden) loadStatus(); }, 5000);
     statsTimer = setInterval(() => { if (!document.hidden) loadStats(); }, 60000);
+    ticker = setInterval(() => { if (!document.hidden) tick(); }, 1000);
   }
 
   async function loadStatus() {
     try {
       const reply = await api('status');
-      if (reply.ok) status = reply;
+      if (reply.ok) {
+        status = reply;
+        updatedAt = Date.now();
+      }
     } catch { /* shown as unavailable */ }
     if (isOpen && token) renderStatus();
+  }
+
+  // Every second: the on-air progress bar, and how fresh the page is
+  function tick() {
+    if (parts.progress) parts.progress();
+    if (parts.updated && document.contains(parts.updated)) {
+      const ago = Math.round((Date.now() - updatedAt) / 1000);
+      parts.updated.textContent = !updatedAt ? 'Connecting…' : ago < 15 ? 'Live' : `Updated ${duration(ago)} ago`;
+      parts.updated.dataset.stale = String(!updatedAt || ago >= 15);
+    }
   }
 
   async function loadStats() {
@@ -181,19 +218,30 @@
   const parts = {};
 
   function render(message = '') {
+    parts.updated = token ? h('span', { class: 'admin-live', 'data-stale': 'true', text: 'Connecting…' }) : null;
+    const refreshNow = token ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Refresh now', title: 'Refresh now', onclick: (event) => {
+      const button = event.currentTarget;
+      button.classList.add('spin');
+      Promise.all([loadStatus(), loadStats(), loadLibrary(true)]).finally(() => button.classList.remove('spin'));
+    } }, icon('refresh')) : null;
     view.replaceChildren(
       h('div', { class: 'admin-wrap' },
         h('header', { class: 'admin-head' },
           h('div', {},
             h('p', { class: 'eyebrow', text: 'Taco Music' }),
             h('h2', { class: 'admin-title', text: 'Station admin' })),
-          h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close admin', title: 'Close', onclick: () => close(false) }, icon('close'))),
+          h('div', { class: 'admin-head-actions' },
+            parts.updated,
+            refreshNow,
+            h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close admin', title: 'Close', onclick: () => close(false) }, icon('close')))),
         token ? signedIn() : signIn(message)),
     );
     if (token) {
       renderStatus();
+      renderLibrary();
       renderUpload();
       renderStats();
+      tick();
     }
   }
 
@@ -234,17 +282,31 @@
     return form;
   }
 
+  const SECTIONS = [
+    ['onAir', 'adm-onair', 'On air', ''],
+    ['queue', 'adm-queue', 'Up next', ''],
+    ['library', 'adm-library', 'Library', 'wide'],
+    ['listeners', 'adm-listeners', 'Listeners', ''],
+    ['upload', 'adm-upload', 'Upload music', ''],
+    ['stats', 'adm-stats', 'Stats', 'wide'],
+  ];
+
   function signedIn() {
-    parts.onAir = h('section', { class: 'card', 'aria-labelledby': 'adm-onair' }, h('h3', { id: 'adm-onair', text: 'On air' }));
-    parts.queue = h('section', { class: 'card', 'aria-labelledby': 'adm-queue' }, h('h3', { id: 'adm-queue', text: 'Up next' }));
-    parts.listeners = h('section', { class: 'card', 'aria-labelledby': 'adm-listeners' }, h('h3', { id: 'adm-listeners', text: 'Listeners' }));
-    parts.upload = h('section', { class: 'card', 'aria-labelledby': 'adm-upload' }, h('h3', { id: 'adm-upload', text: 'Upload music' }));
-    parts.stats = h('section', { class: 'card wide', 'aria-labelledby': 'adm-stats' }, h('h3', { id: 'adm-stats', text: 'Stats' }));
+    for (const [key, id, title, wide] of SECTIONS) {
+      parts[key] = h('section', { class: `card ${wide}`, id: `${id}-card`, 'aria-labelledby': id }, h('h3', { id, text: title }));
+    }
+    // Jump to a section: the page is long on phones
+    const nav = h('nav', { class: 'admin-nav', 'aria-label': 'Sections' },
+      SECTIONS.map(([key, id, title]) => h('a', { href: `#${id}-card`, text: title, onclick: (event) => {
+        event.preventDefault(); // keep #admin in the address
+        parts[key].scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } })));
     const grid = h('div', { class: 'admin-grid' },
       h('div', { class: 'admin-col' }, parts.onAir, parts.queue),
       h('div', { class: 'admin-col' }, parts.listeners, parts.upload),
+      parts.library,
       parts.stats);
-    return h('div', {}, grid,
+    return h('div', {}, nav, grid,
       h('p', { class: 'admin-foot' }, h('button', { class: 'link-btn', type: 'button', text: 'Sign out', onclick: () => signOut('Signed out.') })));
   }
 
@@ -266,6 +328,7 @@
     renderOnAir();
     renderQueue();
     renderListeners();
+    updateLibraryRows();
   }
 
   function renderOnAir() {
@@ -291,7 +354,72 @@
       plural(status.jingles, 'jingle', 'jingles'),
       `up ${duration(status.uptime)}`,
     ].join(' · ') });
-    fill(parts.onAir, row, actions, facts);
+    fill(parts.onAir, row, progressBar(np), actions, facts, recentlyPlayed());
+  }
+
+  const clockTime = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
+  // Where the song is up to, from the feed the player already follows (it has the start time)
+  function songTiming(np) {
+    if (!np) return null;
+    const f = app.nowPlaying && app.nowPlaying();
+    const src = f && (f.id === np.id || f.text === np.text) ? f : np;
+    const length = src.duration || (np.id && lib.byId.get(np.id) || {}).duration;
+    if (!length || !src.started_at) return null;
+    return { start: src.started_at, length };
+  }
+
+  function remainingNow() {
+    const t = status && songTiming(status.now_playing);
+    if (!t) return 0;
+    return Math.max(0, t.start + t.length - Date.now() / 1000);
+  }
+
+  function progressBar(np) {
+    parts.progress = null;
+    if (!np || np.live_dj || !songTiming(np)) return null;
+    const fillEl = h('div', { class: 'fill' });
+    const at = h('span', {});
+    const left = h('span', {});
+    const update = () => {
+      const t = songTiming(np);
+      if (!t) return;
+      const elapsed = Math.min(t.length, Math.max(0, Date.now() / 1000 - t.start));
+      fillEl.style.transform = `scaleX(${elapsed / t.length})`;
+      at.textContent = clockTime(elapsed);
+      left.textContent = `-${clockTime(t.length - elapsed)}`;
+    };
+    update();
+    parts.progress = () => { if (fillEl.isConnected) update(); };
+    return h('div', { class: 'admin-progress' }, h('div', { class: 'bar' }, fillEl), h('div', { class: 'admin-times' }, at, left));
+  }
+
+  // The last few songs, from the feed, each one quick to queue again
+  let recentOpen = false;
+  function recentlyPlayed() {
+    const items = (app.history ? app.history() : []).filter((item) => !item.live_dj).slice(0, 10);
+    if (!items.length) return null;
+    const box = h('details', { class: 'admin-recent', open: recentOpen, ontoggle: () => { recentOpen = box.open; } },
+      h('summary', { text: `Recently played (${items.length})` }),
+      h('ol', { class: 'history admin-queue' }, items.map((item) => {
+        const song = lib.byId.get(item.id) || item;
+        return h('li', {},
+          app.makeThumb(item.cover),
+          app.makeText(item),
+          h('div', { class: 'row-actions' },
+            h('time', { text: ago(item.played_at) }),
+            lib.byId.has(item.id) ? queueButtons(song) : null));
+      })));
+    return box;
+  }
+
+  function ago(at) {
+    if (!at) return '';
+    const seconds = Math.max(0, Date.now() / 1000 - at);
+    if (seconds < 60) return 'just now';
+    if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+    return `${Math.floor(seconds / 86400)} d ago`;
   }
 
   function action(label, path, done) {
@@ -316,49 +444,111 @@
       else status.requests = reply.requests;
     } catch { /* signed out */ }
     renderQueue();
+    updateLibraryRows();
+  }
+
+  const queuedIds = () => ((status && status.requests) || []).map((r) => r.id);
+
+  // Add a song to the end of the queue, or (next) straight after the playing song.
+  // A song already waiting just moves up.
+  async function addSong(song, next = false) {
+    const ids = queuedIds();
+    if (ids.includes(song.id)) {
+      if (next && ids[0] !== song.id) await setOrder([song.id, ...ids.filter((id) => id !== song.id)]);
+      return true;
+    }
+    try {
+      const reply = await api('request', { method: 'POST', body: { song_id: song.id } });
+      if (!reply.ok) {
+        app.toast(reply.error || 'Couldn’t add it.');
+        return false;
+      }
+      status.requests = reply.requests;
+      const now = queuedIds();
+      if (next && now.length > 1 && now[0] !== song.id) await setOrder([song.id, ...now.filter((id) => id !== song.id)]);
+      else {
+        renderQueue();
+        updateLibraryRows();
+      }
+      app.toast(next ? `“${song.title}” plays next.` : `Added “${song.title}” to the queue.`);
+      return true;
+    } catch {
+      return false; // signed out
+    }
+  }
+
+  // "Play next" and "Add to queue" buttons for a song
+  function queueButtons(song) {
+    const wrap = h('span', { class: 'queue-btns' });
+    const press = (next) => async (event) => {
+      event.stopPropagation();
+      for (const b of wrap.querySelectorAll('button')) b.disabled = true;
+      await addSong(song, next);
+      for (const b of wrap.querySelectorAll('button')) b.disabled = false;
+      updateLibraryRows();
+    };
+    const name = `${song.title}${song.artist ? ` by ${song.artist}` : ''}`;
+    wrap.append(
+      h('button', { class: 'icon-btn small', type: 'button', 'aria-label': `Play ${name} next`, title: 'Play next', onclick: press(true) }, icon('next')),
+      h('button', { class: 'icon-btn small', type: 'button', 'aria-label': `Add ${name} to the queue`, title: 'Add to queue', onclick: press(false) }, icon('plus')));
+    return wrap;
   }
 
   function renderQueue() {
     const items = status.requests || [];
     const ids = items.map((r) => r.id);
+    // When each one should start: after the playing song, then one after another
+    let startsIn = remainingNow();
+    let total = 0;
     const list = h('ol', { class: 'history admin-queue' }, items.map((item, i) => {
       const move = (to) => {
         const next = [...ids];
         next.splice(to, 0, next.splice(i, 1)[0]);
         setOrder(next);
       };
+      const length = item.duration || (lib.byId.get(item.id) || {}).duration || 0;
+      const when = i === 0 ? 'Next' : `in ${startsIn < 60 ? '1 min' : `${Math.round(startsIn / 60)} min`}`;
+      startsIn += length;
+      total += length;
       return h('li', {},
         app.makeThumb(item.cover),
-        app.makeText({ title: item.title, artist: [item.artist, item.by_admin ? 'added by you' : ''].filter(Boolean).join(' · ') }),
+        app.makeText({ title: item.title, artist: [item.artist, length ? clockTime(length) : '', item.by_admin ? 'added by you' : ''].filter(Boolean).join(' · ') }),
         h('div', { class: 'row-actions' },
+          h('span', { class: 'queue-when', text: when }),
+          h('button', { class: 'icon-btn small', type: 'button', 'aria-label': `Move ${item.title} to the top`, title: 'Play next', disabled: i === 0, onclick: () => move(0) }, icon('next')),
           h('button', { class: 'icon-btn small', type: 'button', 'aria-label': `Move ${item.title} up`, disabled: i === 0, onclick: () => move(i - 1) }, icon('up')),
           h('button', { class: 'icon-btn small', type: 'button', 'aria-label': `Move ${item.title} down`, disabled: i === items.length - 1, onclick: () => move(i + 1) }, icon('down')),
           h('button', { class: 'icon-btn small danger', type: 'button', 'aria-label': `Remove ${item.title}`, onclick: () => setOrder(ids.filter((id) => id !== item.id)) }, icon('close'))));
     }));
-    const empty = items.length ? null : h('p', { class: 'admin-note', text: 'No requests waiting.' });
-    // Add a song to the queue, no waiting
+    const empty = items.length ? null : h('p', { class: 'admin-note', text: 'No requests waiting. The AutoDJ picks the songs.' });
+    const summary = items.length ? h('div', { class: 'queue-summary' },
+      h('span', { text: [plural(items.length, 'song', 'songs'), total ? `${duration(total)} of music` : ''].filter(Boolean).join(' · ') }),
+      h('span', { class: 'queue-tools' },
+        items.length > 1 ? h('button', { class: 'link-btn', type: 'button', onclick: () => {
+          const next = [...ids];
+          for (let i = next.length - 1; i > 0; i -= 1) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [next[i], next[j]] = [next[j], next[i]];
+          }
+          setOrder(next);
+        } }, icon('shuffle'), 'Shuffle') : null,
+        h('button', { class: 'link-btn danger', type: 'button', onclick: () => {
+          if (confirm(`Remove all ${plural(items.length, 'song', 'songs')} from the queue?`)) setOrder([]);
+        } }, icon('close'), 'Clear'))) : null;
+    // Add a song to the queue, no waiting: the best few matches here, the rest in the library below
     const results = h('ul', { class: 'history admin-results' });
     const search = h('input', { type: 'search', placeholder: 'Add a song: search the library', autocomplete: 'off', 'aria-label': 'Search the library to add a song' });
     search.addEventListener('input', async () => {
-      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const words = normalize(search.value).split(/\s+/).filter(Boolean);
       if (!words.length) return results.replaceChildren();
-      const songs = await app.library();
-      const found = songs.filter((s) => words.every((w) => `${s.title} ${s.artist} ${s.album}`.toLowerCase().includes(w))).slice(0, 6);
+      const songs = lib.songs || await app.library();
+      const all = songs.filter((s) => words.every((w) => searchText(s).includes(w)));
+      const found = all.slice(0, 6);
       results.replaceChildren(...found.map((song) => h('li', {}, app.makeThumb(song.cover), app.makeText(song),
-        h('button', { class: 'request-btn', type: 'button', text: ids.includes(song.id) ? 'Queued' : 'Add', disabled: ids.includes(song.id), onclick: async (event) => {
-          event.currentTarget.disabled = true;
-          try {
-            const reply = await api('request', { method: 'POST', body: { song_id: song.id } });
-            if (reply.ok) {
-              status.requests = reply.requests;
-              search.value = '';
-              results.replaceChildren();
-              renderQueue();
-            } else {
-              app.toast(reply.error || 'Couldn’t add it.');
-            }
-          } catch { /* signed out */ }
-        } }))));
+        queuedIds().includes(song.id) ? h('span', { class: 'queue-when', text: 'Queued' }) : queueButtons(song))),
+      all.length > found.length || !all.length ? h('li', { class: 'more-results' }, h('button', { class: 'link-btn', type: 'button',
+        text: all.length ? `Show all ${all.length} matches in the library` : 'No matches. Browse the library instead',
+        onclick: () => showInLibrary(all.length ? search.value : '') })) : null);
     });
     // Keep what's being typed when the list refreshes
     const old = parts.queue.querySelector('input[type="search"]');
@@ -368,7 +558,8 @@
       if (oldResults) results.append(...oldResults.children);
     }
     const hadFocus = old && document.activeElement === old;
-    fill(parts.queue, list, empty, h('label', { class: 'search' }, search), results);
+    fill(parts.queue, summary, list, empty, h('label', { class: 'search' }, search), results,
+      h('p', { class: 'admin-hint' }, h('button', { class: 'link-btn', type: 'button', text: 'Browse the whole library', onclick: () => showInLibrary('') })));
     if (hadFocus) search.focus();
   }
 
@@ -378,12 +569,257 @@
     if (clients === null || clients === undefined) {
       return fill(parts.listeners, count, h('p', { class: 'admin-note', text: 'Listener details need the Icecast admin password in the server’s settings.' }));
     }
-    const list = h('ul', { class: 'history admin-clients' }, clients.map((c) => h('li', {},
+    // Longest-listening first
+    const sorted = [...clients].sort((a, b) => b.seconds - a.seconds);
+    const list = h('ul', { class: 'history admin-clients' }, sorted.map((c) => h('li', {},
       h('div', { class: 'h-text' },
         h('span', { class: 'h-title', text: device(c.agent) }),
         h('span', { class: 'h-artist', text: [c.mount === '/stream-low' ? 'Data saver' : 'Full quality', c.address].filter(Boolean).join(' · ') })),
       h('time', { text: duration(c.seconds) }))));
-    fill(parts.listeners, count, clients.length ? list : h('p', { class: 'admin-note', text: 'Nobody’s listening right now.' }));
+    // What they're listening on, at a glance
+    const tally = (key) => {
+      const counts = new Map();
+      for (const c of clients) counts.set(key(c), (counts.get(key(c)) || 0) + 1);
+      return [...counts].sort((a, b) => b[1] - a[1]);
+    };
+    const kinds = clients.length ? h('div', { class: 'listener-kinds' },
+      [...tally((c) => (c.mount === '/stream-low' ? 'Data saver' : 'Full quality')),
+        ...tally((c) => device(c.agent).split(' · ')[0])].map(([name, n]) => h('span', { class: 'kind' }, name, h('b', { text: String(n) })))) : null;
+    const avg = clients.length ? h('p', { class: 'admin-facts', text: `Average session so far: ${duration(clients.reduce((n, c) => n + c.seconds, 0) / clients.length)}` }) : null;
+    fill(parts.listeners, count, kinds, clients.length ? list : h('p', { class: 'admin-note', text: 'Nobody’s listening right now.' }), avg);
+  }
+
+  // ---- The whole library ----
+
+  // Every song, to browse, sort and queue from. Rows are made once per load and then shown,
+  // hidden and reordered, so the 5-second status updates only touch the labels that changed.
+  const lib = {
+    songs: null,
+    byId: new Map(),
+    rows: new Map(), // id -> { song, li, tag, search }
+    sort: 'artist',
+    show: 'all', // all, queued, recent, unplayed
+    query: '',
+    search: null, // the search box
+    list: null,
+    count: null,
+    letters: null,
+    loading: null,
+    rowsSig: '',
+  };
+
+  const normalize = (text) => (text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const searchText = (song) => normalize(`${song.title} ${song.artist} ${song.album}`);
+  // "The Beatles" sorts under B, as in record shops
+  const sortName = (text) => normalize(text).replace(/^(the|a|an)\s+/, '').replace(/^[^a-z0-9]+/, '');
+
+  const SORTS = {
+    artist: ['Artist', (a, b) => cmp(sortName(a.artist), sortName(b.artist)) || cmp(normalize(a.album), normalize(b.album)) || cmp(sortName(a.title), sortName(b.title))],
+    title: ['Title', (a, b) => cmp(sortName(a.title), sortName(b.title)) || cmp(sortName(a.artist), sortName(b.artist))],
+    album: ['Album', (a, b) => cmp(sortName(a.album), sortName(b.album)) || cmp(sortName(a.title), sortName(b.title))],
+    plays: ['Most played', (a, b) => (playCount(b) - playCount(a)) || SORTS.artist[1](a, b)],
+    longest: ['Longest', (a, b) => (b.duration || 0) - (a.duration || 0)],
+    shortest: ['Shortest', (a, b) => (a.duration || 0) - (b.duration || 0)],
+  };
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const playCount = (song) => ((stats && stats.most_played) || []).find((x) => x.id === song.id)?.count || 0;
+
+  function loadLibrary(fresh = false) {
+    if (lib.loading && !fresh) return lib.loading;
+    lib.loading = app.library(fresh).then((songs) => {
+      lib.songs = songs;
+      lib.byId = new Map(songs.map((song) => [song.id, song]));
+      buildLibraryRows();
+      if (isOpen && token) {
+        renderLibrary();
+        if (status) renderQueue(); // the queue's song lengths come from here
+      }
+    }).catch(() => {
+      lib.loading = null;
+    });
+    return lib.loading;
+  }
+
+  function buildLibraryRows() {
+    lib.rows.clear();
+    lib.rowsSig = '';
+    for (const song of lib.songs) {
+      const tag = h('span', { class: 'lib-tag' });
+      const li = h('li', { 'data-id': song.id },
+        app.makeThumb(song.cover),
+        h('div', { class: 'h-text' },
+          h('span', { class: 'h-title', text: song.title || 'Unknown' }),
+          h('span', { class: 'h-artist', text: [song.artist, song.album].filter(Boolean).join(' · ') })),
+        tag,
+        h('span', { class: 'lib-length', text: song.duration ? clockTime(song.duration) : '' }),
+        queueButtons(song));
+      lib.rows.set(song.id, { song, li, tag, search: searchText(song) });
+    }
+  }
+
+  // The on-air, queued and recently played labels
+  function updateLibraryRows() {
+    if (!lib.rows.size || !status) return;
+    const queued = queuedIds();
+    const np = status.now_playing;
+    const played = new Map();
+    for (const item of (app.history ? app.history() : [])) if (item.id && !played.has(item.id)) played.set(item.id, item.played_at);
+    const sig = `${queued.join(',')}|${np && np.id}|${[...played.keys()].join(',')}|${Math.floor(Date.now() / 60000)}`;
+    if (sig === lib.rowsSig) return;
+    lib.rowsSig = sig;
+    for (const [id, row] of lib.rows) {
+      const q = queued.indexOf(id);
+      let text = '';
+      let tone = '';
+      if (np && np.id === id) { text = 'On air'; tone = 'live'; }
+      else if (q === 0) { text = 'Next'; tone = 'queued'; }
+      else if (q > 0) { text = `Queued #${q + 1}`; tone = 'queued'; }
+      else if (played.has(id)) text = `Played ${ago(played.get(id))}`;
+      row.tag.textContent = text;
+      row.tag.dataset.tone = tone;
+      row.state = tone || (text ? 'recent' : '');
+    }
+    if (lib.show !== 'all') filterLibrary();
+  }
+
+  function showInLibrary(query) {
+    if (!lib.search) return;
+    lib.search.value = query;
+    lib.query = query;
+    lib.show = 'all';
+    renderLibraryControls();
+    filterLibrary();
+    parts.library.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setTimeout(() => lib.search.focus({ preventScroll: true }), 400);
+  }
+
+  function renderLibrary() {
+    if (!parts.library || !document.contains(parts.library)) return;
+    if (!lib.songs) {
+      return fill(parts.library, h('p', { class: 'admin-note', text: lib.loading ? 'Loading the library…' : 'Couldn’t load the library.' }),
+        lib.loading ? null : h('button', { class: 'request-btn', type: 'button', text: 'Try again', onclick: () => loadLibrary(true) }));
+    }
+    const songs = lib.songs;
+    const artists = new Set(songs.map((song) => sortName(song.artist)).filter(Boolean)).size;
+    const albums = new Set(songs.map((song) => `${sortName(song.artist)}|${normalize(song.album)}`)).size;
+    const runtime = songs.reduce((n, song) => n + (song.duration || 0), 0);
+    const facts = h('p', { class: 'admin-facts lib-facts', text: [
+      plural(songs.length, 'song', 'songs'), plural(artists, 'artist', 'artists'), plural(albums, 'album', 'albums'),
+      `${Math.floor(runtime / 3600)} h ${Math.floor((runtime % 3600) / 60)} min of music`,
+    ].join(' · ') });
+    lib.search = h('input', { type: 'search', value: lib.query, placeholder: 'Search titles, artists and albums', autocomplete: 'off', 'aria-label': 'Search the library', enterkeyhint: 'search' });
+    lib.search.value = lib.query;
+    lib.search.addEventListener('input', () => {
+      lib.query = lib.search.value;
+      filterLibrary();
+    });
+    const sort = h('select', { 'aria-label': 'Sort the library', onchange: (event) => {
+      lib.sort = event.target.value;
+      sortLibrary();
+    } }, Object.entries(SORTS).map(([key, [label]]) => h('option', { value: key, text: label, selected: lib.sort === key })));
+    lib.controls = h('div', { class: 'segmented lib-show', role: 'group', 'aria-label': 'Show' });
+    lib.count = h('p', { class: 'lib-count', role: 'status' });
+    lib.letters = h('div', { class: 'lib-letters', 'aria-label': 'Jump to a letter' });
+    lib.list = h('ol', { class: 'history lib-list' });
+    const random = h('button', { class: 'request-btn', type: 'button', title: 'Add a random song that isn’t queued and hasn’t played lately', onclick: async (event) => {
+      const button = event.currentTarget;
+      const pool = [...lib.rows.values()].filter((row) => !row.state).map((row) => row.song);
+      if (!pool.length) return app.toast('Nothing left to pick from.');
+      button.disabled = true;
+      await addSong(pool[Math.floor(Math.random() * pool.length)]);
+      button.disabled = false;
+    } }, icon('dice'), 'Surprise me');
+    const exportCsv = h('button', { class: 'link-btn', type: 'button', onclick: () => {
+      download('taco-music-library.csv', [['Artist', 'Title', 'Album', 'Length', 'Plays'],
+        ...[...lib.songs].sort(SORTS.artist[1]).map((song) => [song.artist, song.title, song.album, song.duration ? clockTime(song.duration) : '', playCount(song) || ''])]);
+    } }, icon('download'), 'Export as CSV');
+    fill(parts.library, facts,
+      h('div', { class: 'lib-bar' },
+        h('label', { class: 'search' }, lib.search),
+        h('label', { class: 'lib-sort' }, h('span', { text: 'Sort' }), sort)),
+      h('div', { class: 'lib-bar' }, lib.controls, h('span', { class: 'lib-extra' }, random, exportCsv)),
+      lib.count, lib.letters, lib.list);
+    renderLibraryControls();
+    updateLibraryRows();
+    sortLibrary();
+  }
+
+  function renderLibraryControls() {
+    if (!lib.controls) return;
+    lib.controls.replaceChildren(...[['all', 'All'], ['queued', 'Queued'], ['recent', 'Played lately'], ['fresh', 'Not played lately']].map(([key, label]) =>
+      h('button', { type: 'button', 'aria-pressed': String(lib.show === key), text: label, onclick: () => {
+        lib.show = key;
+        renderLibraryControls();
+        filterLibrary();
+      } })));
+  }
+
+  // Put the rows in order, with a heading for each letter when sorted by name
+  function sortLibrary() {
+    if (!lib.list) return;
+    const rows = [...lib.rows.values()].sort((a, b) => SORTS[lib.sort][1](a.song, b.song));
+    const keyOf = lib.sort === 'artist' ? (song) => sortName(song.artist)
+      : lib.sort === 'title' ? (song) => sortName(song.title)
+        : lib.sort === 'album' ? (song) => sortName(song.album) : null;
+    const items = [];
+    lib.headings = [];
+    let current = null;
+    for (const row of rows) {
+      if (keyOf) {
+        const first = keyOf(row.song).charAt(0);
+        const letter = /[a-z]/.test(first) ? first.toUpperCase() : '#';
+        if (letter !== current) {
+          current = letter;
+          const heading = h('li', { class: 'lib-heading', 'aria-hidden': 'true', text: letter });
+          lib.headings.push({ letter, el: heading, rows: [] });
+          items.push(heading);
+        }
+        lib.headings[lib.headings.length - 1].rows.push(row);
+      }
+      items.push(row.li);
+    }
+    lib.list.replaceChildren(...items);
+    filterLibrary();
+  }
+
+  function filterLibrary() {
+    if (!lib.list) return;
+    const words = normalize(lib.query).split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const row of lib.rows.values()) {
+      const match = words.every((word) => row.search.includes(word))
+        && (lib.show === 'all'
+          || (lib.show === 'queued' && row.state === 'queued')
+          || (lib.show === 'recent' && (row.state === 'recent' || row.state === 'live'))
+          || (lib.show === 'fresh' && !row.state));
+      row.li.hidden = !match;
+      if (match) shown += 1;
+    }
+    const letters = [];
+    for (const heading of lib.headings || []) {
+      heading.el.hidden = heading.rows.every((row) => row.li.hidden);
+      if (!heading.el.hidden) letters.push(heading);
+    }
+    lib.letters.replaceChildren(...letters.map((heading) => h('button', { type: 'button', text: heading.letter, 'aria-label': `Jump to ${heading.letter}`, onclick: () => {
+      const top = heading.el.getBoundingClientRect().top - lib.list.getBoundingClientRect().top + lib.list.scrollTop;
+      lib.list.scrollTo({ top, behavior: 'smooth' });
+    } })));
+    lib.letters.hidden = letters.length < 2;
+    const total = lib.rows.size;
+    lib.count.textContent = shown === total ? `Showing all ${plural(total, 'song', 'songs')}` : shown ? `Showing ${shown.toLocaleString()} of ${plural(total, 'song', 'songs')}` : 'No songs match.';
+  }
+
+  function download(name, rows) {
+    const csv = rows.map((cells) => cells.map((cell) => {
+      const text = String(cell ?? '');
+      return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    }).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([`\ufeff${csv}`], { type: 'text/csv' }));
+    const a = h('a', { href: url, download: name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   // ---- Uploads ----
@@ -562,6 +998,7 @@
           if (!active) {
             releaseWakeLock();
             loadStatus();
+            if (uploads.some((x) => x.result === 'added' && x.kind === 'song')) loadLibrary(true); // show the new songs
           }
         });
     }
@@ -723,7 +1160,18 @@
         h('tbody', {}, [...stats.listener_days].reverse().map(([day, n]) => h('tr', {},
           h('td', { text: new Date(`${day}T12:00:00Z`).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) }),
           h('td', { text: String(n) }))))));
-    fill(parts.stats, h('p', { class: 'admin-facts', text: `Counting since ${since}.` }), tiles, chart, tops, days);
+    const exportCsv = h('button', { class: 'link-btn', type: 'button', onclick: () => {
+      const rows = [['List', 'Rank', 'Artist', 'Title', 'Count']];
+      for (const [kind, label] of [['most_played', 'Most played'], ['most_requested', 'Most requested'], ['most_liked', 'Most liked']]) {
+        (stats[kind] || []).forEach((item, i) => rows.push([label, i + 1, item.artist, item.title, item.count]));
+      }
+      rows.push([], ['Day', 'Most listeners at once']);
+      for (const [day, n] of stats.listener_days) rows.push([day, n]);
+      download(`taco-music-stats-${new Date().toISOString().slice(0, 10)}.csv`, rows);
+    } }, icon('download'), 'Export as CSV');
+    fill(parts.stats, h('p', { class: 'admin-facts', text: `Counting since ${since}.` }), tiles, chart, tops, days,
+      h('p', { class: 'admin-hint stats-export' }, exportCsv));
+    if (lib.sort === 'plays') sortLibrary(); // play counts may have changed
     drawPeaks(chart);
   }
 

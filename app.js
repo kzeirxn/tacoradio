@@ -1412,12 +1412,14 @@ function buildSongList() {
   updateRequestButtons();
 }
 
-function loadLibrary() {
+// fresh: fetch it again now (the admin page does, after uploads), not the copy from the last 10 minutes
+function loadLibrary(fresh = false) {
+  if (fresh) libraryLoading = null;
   if (!libraryLoading) {
     libraryLoading = (async () => {
       try {
         // The list only changes when songs are added, so refetch at most every 10 minutes
-        const res = await fetch(`${LIBRARY_URL}?v=${Math.floor(Date.now() / 600000)}`);
+        const res = await fetch(`${LIBRARY_URL}?v=${fresh ? Date.now() : Math.floor(Date.now() / 600000)}`, fresh ? { cache: 'no-store' } : {});
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         library = (await res.json()).songs || [];
         buildSongList();
@@ -2344,8 +2346,9 @@ function openAdmin() {
   }
   adminLoading.then(() => window.TacoAdmin.open({
     api: REQUEST_API, libraryUrl: LIBRARY_URL, formatTime, makeThumb, makeText, toast, lyricsCheck,
-    library: () => loadLibrary().then(() => library || []),
+    library: (fresh) => loadLibrary(fresh).then(() => library || []),
     nowPlaying: () => feed && feed.now_playing,
+    history: () => (feed && feed.history) || [],
   })).catch(() => toast('Couldn’t open the admin page. Check your connection.'));
 }
 

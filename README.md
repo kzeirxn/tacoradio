@@ -73,7 +73,19 @@ An installable web player (PWA) for the Taco Music live stream.
 - **Station admin** (`admin.js`, loaded only when opened from the ⋯ menu or at `#admin`): sign in
   with the admin password set on the server, then skip the song or end a DJ's set, reorder,
   remove or add requests, see who's listening, upload songs and jingles, and see stats: totals, the
-  most listeners at once each hour for the last week, daily peaks and top songs. Uploads take any
+  most listeners at once each hour for the last week, daily peaks and top songs.
+  - A row of shortcuts to each section stays at the top, with a live/stale indicator and a refresh button.
+  - **On air** shows the song's progress and the last 10 songs played, each quick to queue again.
+  - **Up next** shows when each request should start and the queue's total length; any song can be
+    moved straight to the top, and the queue shuffled or cleared. The quick search shows the best
+    few matches and a link to all of them in the library.
+  - **Library** lists every song (not only search results): search by title, artist or album; sort
+    by artist ("The" and "A" ignored), title, album, plays or length, with a heading and an A–Z
+    jump for each letter; filter to queued, played lately or not played lately. Each song shows
+    whether it's on air, queued or played lately, and can be played next or added to the queue.
+    "Surprise me" queues a random song that hasn't played lately. The library reloads after uploads
+    and can be exported as CSV, as can the stats. Press `/` to search it.
+  - **Listeners** are listed longest-listening first, with counts by quality and device. Uploads take any
   number of files (or a whole folder), three at a time, in pieces of 4 MB (under 1 MB if a proxy
   turns big pieces away); the server turns away duplicates. Each added song is then checked on
   SyncLRC from the admin's browser, within the same limit as the lyrics, so a big batch is checked

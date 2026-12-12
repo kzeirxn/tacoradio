@@ -92,6 +92,23 @@ An installable web player (PWA) for the Taco Music live stream.
   turns big pieces away); the server turns away duplicates. Each added song is then checked on
   SyncLRC from the admin's browser, within the same limit as the lyrics, so a big batch is checked
   over a few minutes; each row says what was found, and the summary counts songs without timed lyrics.
+- **On-demand library player** (`ondemand.js`, for admins signed in on the device): the whole library
+  to play like a music app, opened from **Library player** in the ⋯ menu, the button on the admin
+  page, or `#library`. Home (shuffle everything, recently played, albums and artists to explore),
+  Songs (sort and search, which also finds artists and albums), Artists and Albums pages, and a
+  Queue. Shuffle, repeat (all or one), play next, add to queue, seek, volume, media keys and the
+  lock screen, and a download button for each song. It remembers the queue and where it was. Playing
+  something pauses the live radio, and starting the radio pauses it; closed, it keeps playing in a
+  small player in the corner. Escape clears the search, then closes; space plays and pauses; `/`
+  searches.
+  - **The server has to send the songs:** `GET /requests/admin/song/<id>`, with the same
+    `Authorization: Bearer <token>` as the other admin calls, answering with the audio file itself
+    (`Content-Type: audio/mpeg` and so on; `id` is the one in `library.json`). Anything else gets
+    401 for a bad sign-in, or 404 with `{"ok": false, "error": "..."}` for an unknown song. The
+    player downloads each song whole (and the next one ahead of time) because a browser can't add
+    the sign-in to a plain audio link, so very big files (FLAC, WAV) are slow to start; sending MP3
+    or AAC, transcoding if needed, keeps it quick. Until the server has this, the player says so
+    and the library can still be browsed.
 - **Look:** a quiet, neutral dark layout (solid surfaces, thin borders, no glass), set in Inter, with
   one stroked icon set ([Lucide](https://lucide.dev), ISC licence) drawn once as a sprite at the top
   of `index.html` and reused everywhere, the admin page included. The accent comes from the playing
@@ -149,6 +166,7 @@ used while connecting.
 |---|---|
 | `index.html`, `styles.css`, `app.js` | The player |
 | `admin.js` | The station admin page, loaded when it's opened |
+| `ondemand.js` | The on-demand library player for admins, loaded when it's opened |
 | `manifest.webmanifest` | App name, colours and icons for installing |
 | `sw.js` | Service worker: always loads the latest app, and keeps a copy so it opens offline |
 | `fonts/` | Inter, the app's font, bundled so it works offline (SIL Open Font License, see `fonts/OFL.txt`) |

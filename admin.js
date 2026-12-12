@@ -46,7 +46,7 @@
   // The admin page uses the player's icon set (the <symbol>s at the top of index.html)
   const ICONS = {
     close: 'x', up: 'arrow-up', down: 'arrow-down', skip: 'skip', plus: 'plus', next: 'play-next',
-    shuffle: 'shuffle', refresh: 'refresh', dice: 'dice', download: 'download', upload: 'upload',
+    shuffle: 'shuffle', refresh: 'refresh', dice: 'dice', download: 'download', upload: 'upload', library: 'library',
   };
 
   function icon(name) {
@@ -224,6 +224,7 @@
             h('h2', { class: 'admin-title', text: 'Station admin' })),
           h('div', { class: 'admin-head-actions' },
             parts.updated,
+            token ? h('button', { class: 'request-btn od-open-btn', type: 'button', onclick: () => app.openLibrary() }, icon('library'), 'Library player') : null,
             refreshNow,
             h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close admin', title: 'Close', onclick: () => close(false) }, icon('close')))),
         token ? signedIn() : signIn(message)),

@@ -121,6 +121,7 @@ const els = {
   chartsEmpty: $('charts-empty'),
   notifyOffer: $('notify-offer'),
   adminOpen: $('admin-open'),
+  libraryOpen: $('library-open'),
   adminView: $('admin-view'),
 };
 
@@ -366,6 +367,8 @@ function connectMediaSource() {
 }
 
 function play() {
+  if (window.TacoOnDemand) window.TacoOnDemand.pause();
+  claimMediaSession();
   wantPlaying = true;
   clearTimeout(retryTimer);
   els.notice.textContent = '';
@@ -478,11 +481,17 @@ audio.addEventListener('pause', () => {
 audio.addEventListener('error', reconnect);
 audio.addEventListener('ended', reconnect);
 
-if (hasMediaSession) {
-  for (const [action, handler] of [['play', play], ['pause', stop], ['stop', stop]]) {
+// The lock screen and media keys control the live radio (the on-demand player takes them while it plays)
+function claimMediaSession() {
+  if (!hasMediaSession) return;
+  const handlers = [['play', play], ['pause', stop], ['stop', stop],
+    ['nexttrack', null], ['previoustrack', null], ['seekto', null], ['seekbackward', null], ['seekforward', null]];
+  for (const [action, handler] of handlers) {
     try { navigator.mediaSession.setActionHandler(action, handler); } catch { /* not supported */ }
   }
+  if (typeof feed !== 'undefined' && feed) updateMediaSession(feed.now_playing);
 }
+claimMediaSession();
 
 // iOS ignores page volume control, so only offer the slider elsewhere
 if (isIOS) els.volumeRow.hidden = true;
@@ -2348,6 +2357,7 @@ function openAdmin() {
   }
   adminLoading.then(() => window.TacoAdmin.open({
     api: REQUEST_API, libraryUrl: LIBRARY_URL, formatTime, makeThumb, makeText, toast, lyricsCheck,
+    openLibrary: () => openLibraryPlayer(),
     library: (fresh) => loadLibrary(fresh).then(() => library || []),
     nowPlaying: () => feed && feed.now_playing,
     history: () => (feed && feed.history) || [],
@@ -2355,7 +2365,49 @@ function openAdmin() {
 }
 
 els.adminOpen.addEventListener('click', openAdmin);
+
+// ---- On-demand library player (signed-in admins only; see ondemand.js) ----
+
+let onDemandLoading = null;
+const isAdmin = () => {
+  try { return !!localStorage.getItem('taco-admin-token'); } catch { return false; }
+};
+
+function openLibraryPlayer() {
+  if (!isAdmin()) {
+    toast('Sign in on the admin page to use the library player.');
+    openAdmin();
+    return;
+  }
+  if (!onDemandLoading) {
+    onDemandLoading = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'ondemand.js';
+      script.onload = resolve;
+      script.onerror = () => {
+        onDemandLoading = null;
+        reject(new Error('ondemand.js'));
+      };
+      document.head.append(script);
+    });
+  }
+  onDemandLoading.then(() => window.TacoOnDemand.open({
+    api: REQUEST_API, formatTime, makeThumb, toast, openAdmin,
+    library: (fresh) => loadLibrary(fresh).then(() => library || []),
+    stopLive: () => { if (wantPlaying) stop(); },
+    playLive: () => { if (!wantPlaying) play(); selectTab('playing'); },
+  })).catch(() => toast('Couldn’t open the library player. Check your connection.'));
+}
+
+// The menu offers it only to admins who are signed in on this device
+const showLibraryItem = () => { els.libraryOpen.hidden = !isAdmin(); };
+showLibraryItem();
+els.moreBtn.addEventListener('click', showLibraryItem, true);
+window.addEventListener('storage', showLibraryItem);
+els.libraryOpen.addEventListener('click', openLibraryPlayer);
+
 if (location.hash === '#admin') openAdmin();
+if (location.hash === '#library') openLibraryPlayer();
 
 // ---- Tabs ----
 

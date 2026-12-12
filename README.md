@@ -117,33 +117,59 @@ An installable web player (PWA) for the Taco Music live stream.
   because deemix can't be called from the website (no CORS) and shouldn't be open to everyone.
   The bridge only lets in admins (it checks their sign-in with the request service) and only
   searches, adds single tracks (at most 30 a minute) and reads the download list.
-  - **Running the bridge** on the server (Node 18+, nothing to install), next to deemix:
-    `PORT=6596 DEEMIX_URL=http://127.0.0.1:6595 node server/deezer-bridge.js`, or as a service in
-    `~/autodj/docker-compose.yml`:
+  - **Running it:** deemix and the bridge run with the AutoDJ, as two services in
+    `~/autodj/docker-compose.yml` on its Docker network (the bridge reaches deemix as
+    `http://deemix:6595`). Both are published on 127.0.0.1 only; the web server sends
+    `https://a.tacogroup.uk/bridge/` to `127.0.0.1:6596`, or to `deezer-bridge:6596` from a proxy
+    container on the same network. `deezer-bridge.js` is copied from `server/` here into `~/autodj/`.
     ```yaml
+    deemix:
+      image: registry.gitlab.com/bockiii/deemix-docker:latest
+      container_name: deemix
+      environment:
+        - PUID=1000
+        - PGID=1000
+        - UMASK_SET=022
+        - DEEMIX_SINGLE_USER=true
+      ports:
+        - "127.0.0.1:6595:6595"
+      volumes:
+        - ./deemix:/config            # deemix's settings and Deezer login
+        - ./music/Deezer:/downloads   # downloads go straight into the station's music
+      networks:
+        media-network:
+      restart: unless-stopped
+
     deezer-bridge:
       image: node:20-alpine
-      restart: unless-stopped
-      network_mode: host
-      volumes: ["./deezer-bridge.js:/app/bridge.js:ro"]   # copied from server/ in this repo
+      container_name: deezer-bridge
+      user: "65534:65534"
+      command: ["node", "/app/bridge.js"]
       environment:
-        PORT: "6596"
-        DEEMIX_URL: "http://127.0.0.1:6595"
-        REQUEST_API: "https://icecast.tacogroup.uk/requests"
-        ALLOW_ORIGIN: "https://music.tacogroup.uk"
-      command: node /app/bridge.js
+        - HOST=0.0.0.0
+        - PORT=6596
+        - DEEMIX_URL=http://deemix:6595
+        - REQUEST_API=https://icecast.tacogroup.uk/requests
+        - ALLOW_ORIGIN=https://music.tacogroup.uk
+      ports:
+        - "127.0.0.1:6596:6596"
+      volumes:
+        - ./deezer-bridge.js:/app/bridge.js:ro
+      depends_on:
+        - deemix
+      networks:
+        media-network:
+      restart: unless-stopped
     ```
-    Then send `https://a.tacogroup.uk/bridge/` to `127.0.0.1:6596` in the web server (nginx:
-    `location /bridge/ { proxy_pass http://127.0.0.1:6596; }`).
   - **Where downloads go:** deemix saves to `/downloads/` inside its container. Map that folder
     into the station's music, beside the admin page's uploads (`music/Uploads`):
     `- /root/autodj/music/Deezer:/downloads` in deemix's `volumes`. New songs then land in
-    `~/autodj/music/Deezer/`, which the AutoDJ (`/music`), the now-playing service (`library.json`)
-    and the announcer all already read. deemix's quality is
+    `~/autodj/music/Deezer/` (the `./music/Deezer:/downloads` volume above), which the AutoDJ
+    (`/music`), the now-playing service (`library.json`) and the announcer all already read. deemix's quality is
     set to 128 kbps MP3 (`maxBitrate` 1); 3 is 320 kbps.
-  - **Lock deemix down:** it answers anyone on the internet without a password, so anyone could use
-    the station's Deezer account or change its settings. Publish its port on 127.0.0.1 only
-    (`"127.0.0.1:6595:6595"`) and put a password on `a.tacogroup.uk` for everything but `/bridge/`.
+  - **Keep deemix private:** it has no password of its own, so anyone who reaches it can use the
+    station's Deezer account or change its settings. The services above publish it on 127.0.0.1
+    only; put a password on `a.tacogroup.uk` for everything but `/bridge/`.
 - **Look:** a quiet, neutral dark layout (solid surfaces, thin borders, no glass), set in Inter, with
   one stroked icon set ([Lucide](https://lucide.dev), ISC licence) drawn once as a sprite at the top
   of `index.html` and reused everywhere, the admin page included. The accent comes from the playing

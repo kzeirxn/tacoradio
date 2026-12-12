@@ -151,6 +151,7 @@ An installable web player (PWA) for the Taco Music live stream.
         - DEEMIX_URL=http://deemix:6595
         - REQUEST_API=https://icecast.tacogroup.uk/requests
         - ALLOW_ORIGIN=https://music.tacogroup.uk
+        - DEEZER_ARL=${DEEZER_ARL}   # from ~/autodj/.env
       ports:
         - "127.0.0.1:6596:6596"
       volumes:
@@ -161,6 +162,11 @@ An installable web player (PWA) for the Taco Music live stream.
         media-network:
       restart: unless-stopped
     ```
+  - **The Deezer login:** deemix keeps its login per session, so the bridge logs its own session in
+    with the account's ARL (the `arl` cookie from deezer.com: signed in there, the browser's
+    developer tools → Application/Storage → Cookies). Put `DEEZER_ARL=...` in `~/autodj/.env`, never
+    in the compose file. ARLs last a few months; when one runs out, "Add" says so and a fresh one
+    goes in `.env` (then `docker compose up -d deezer-bridge`).
   - **Where downloads go:** deemix saves to `/downloads/` inside its container. Map that folder
     into the station's music, beside the admin page's uploads (`music/Uploads`):
     `- /root/autodj/music/Deezer:/downloads` in deemix's `volumes`. New songs then land in

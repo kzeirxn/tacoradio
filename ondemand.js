@@ -120,7 +120,8 @@
       album.songs.push(s);
       if (!album.cover && s.cover) album.cover = s.cover;
     }
-    owned = new Set(library.map((x) => songKey(x.artist, x.title)));
+    ownedSongs = new Map(library.map((x) => [songKey(x.artist, x.title), x]));
+    owned = new Set(ownedSongs.keys());
     artists = [...artistMap.values()].sort((a, b) => sortName(a.name).localeCompare(sortName(b.name)));
     albums = [...albumMap.values()].sort((a, b) => a.name.localeCompare(b.name));
     // Forget queued songs that have left the library
@@ -612,7 +613,7 @@
       search = '';
       parts.search.value = '';
     }
-    if (route.name !== 'get') stopDownloadsWatch();
+    if (route.name !== 'get' && previewing) stopPreview();
     if (route.name !== 'lyrics') stopLyricsClock();
     renderMain();
     parts.main.scrollTop = 0;
@@ -901,10 +902,14 @@
     seq: 0,
     timer: 0,
     watch: 0,
-    refreshAt: 0,
+    loaded: false,
+    doneAt: new Map(), // download uuid -> when it was first seen finished (0: finished before this visit)
+    libraryAt: 0, // when the library was last looked at again, for songs on their way in
     rows: new Map(), // Deezer id -> its status cell, updated in place
   };
+  const ARRIVE_MS = 3 * 60 * 1000; // how long to keep looking for a finished download in the library
   let owned = new Set();
+  let ownedSongs = new Map(); // songKey -> the library's song
   const preview = new Audio();
   let previewing = '';
 
@@ -973,32 +978,71 @@
     if (route.name === 'get') renderMain();
   }
 
-  // Downloads: checked every 2 seconds while any is going, every 15 otherwise, only on this page
+  // Where a download is: downloading (or waiting), arriving (finished, the library hasn't listed it
+  // yet), library (it's in), downloaded (finished before this visit, not found), failed
+  function phase(d) {
+    if (d.status === 'inQueue' || d.status === 'downloading') return 'downloading';
+    if (d.status === 'failed') return 'failed';
+    if (owned.has(songKey(d.artist, d.title))) return 'library';
+    const done = dz.doneAt.get(d.uuid);
+    return done && Date.now() - done < ARRIVE_MS ? 'arriving' : 'downloaded';
+  }
+
+  // Checked every 1.5 seconds while anything is downloading, every 3 while a finished song is on its
+  // way into the library (looking at the library again each time), every 15 on this page otherwise
   async function loadDownloads() {
     try {
       const reply = await bridge('queue');
-      const before = new Set(dz.downloads.filter((d) => d.status === 'completed').map((d) => d.uuid));
       dz.downloads = reply.downloads || [];
-      // Something finished: look at the library again soon, for when the AutoDJ has added it
-      if (dz.loaded && dz.downloads.some((d) => d.status === 'completed' && !before.has(d.uuid))) dz.refreshAt = Date.now() + 15000;
+      for (const d of dz.downloads) {
+        if ((d.status === 'completed' || d.status === 'withErrors') && !dz.doneAt.has(d.uuid)) dz.doneAt.set(d.uuid, dz.loaded ? Date.now() : 0);
+      }
       dz.loaded = true;
     } catch { /* shown on the next search */ }
-    if (dz.refreshAt && Date.now() > dz.refreshAt) {
-      dz.refreshAt = 0;
+    const arriving = dz.downloads.filter((d) => phase(d) === 'arriving');
+    if (arriving.length && Date.now() - dz.libraryAt > 2500) {
+      dz.libraryAt = Date.now();
       await loadLibrary(true);
+      const landed = arriving.filter((d) => phase(d) === 'library');
+      for (const d of landed) {
+        const song = ownedSongs.get(songKey(d.artist, d.title));
+        app.toast(`“${d.title}” is in the library`, { sub: d.artist, img: song && song.cover, ms: 3500 });
+      }
+      if (landed.length && isOpen && ['home', 'songs', 'artists', 'albums'].includes(route.name)) renderMain();
     }
-    if (route.name === 'get') {
+    renderDownloadBits();
+    watchDownloads();
+  }
+
+  function renderDownloadBits() {
+    if (!built) return;
+    const busyIds = new Set(dz.adding);
+    for (const d of dz.downloads) if (['downloading', 'arriving'].includes(phase(d))) busyIds.add(String(d.id));
+    const busy = busyIds.size;
+    const nav = view.querySelector('.od-nav[data-route="get"]');
+    if (nav) {
+      let badge = nav.querySelector('.od-badge');
+      if (busy && !badge) nav.append(badge = h('span', { class: 'od-badge', 'aria-label': 'downloading' }));
+      if (badge) {
+        if (busy) badge.textContent = String(busy);
+        else badge.remove();
+      }
+    }
+    if (isOpen && route.name === 'get') {
       renderDownloads();
       for (const [id, cell] of dz.rows) renderStatus(cell, id);
     }
-    watchDownloads();
   }
 
   function watchDownloads() {
     clearTimeout(dz.watch);
-    if (!isOpen || route.name !== 'get') return;
-    const busy = dz.adding.size || dz.downloads.some((d) => d.status === 'inQueue' || d.status === 'downloading');
-    dz.watch = setTimeout(loadDownloads, busy ? 2000 : 15000);
+    dz.watch = 0;
+    if (!isOpen || !app.bridge) return;
+    const phases = dz.downloads.map(phase);
+    const wait = dz.adding.size || phases.includes('downloading') ? 1500
+      : phases.includes('arriving') ? 3000
+        : route.name === 'get' ? 15000 : 0;
+    if (wait) dz.watch = setTimeout(loadDownloads, wait);
   }
 
   function stopDownloadsWatch() {
@@ -1033,19 +1077,36 @@
     if (cell) renderStatus(cell, String(id));
   }
 
+  function progressBar(d, indeterminate) {
+    return h('span', { class: `bar${indeterminate ? ' od-indet' : ''}` },
+      h('span', { class: 'fill', style: indeterminate ? '' : `transform: scaleX(${(d.progress || 0) / 100})` }));
+  }
+
+  function playButton(song) {
+    return h('button', { class: 'request-btn od-btn-quiet od-add', type: 'button', onclick: (event) => {
+      event.stopPropagation();
+      playList([song], 0, { shuffle: false });
+    } }, icon('play'), 'Play');
+  }
+
   function renderStatus(cell, id) {
     const track = dz.results.find((t) => String(t.id) === id);
     const d = downloadOf(id);
+    const p = d ? phase(d) : '';
+    const inLibrary = track && ownedSongs.get(songKey(track.artist, track.title));
     let content;
-    if (dz.adding.has(id)) content = h('span', { class: 'lib-tag', text: 'Adding…' });
-    else if (d && (d.status === 'inQueue' || d.status === 'downloading')) {
-      content = h('span', { class: 'od-dl' }, h('span', { class: 'lib-tag', 'data-tone': 'queued', text: d.progress ? `${Math.round(d.progress)}%` : 'Queued' }),
-        h('span', { class: 'bar' }, h('span', { class: 'fill', style: `transform: scaleX(${(d.progress || 0) / 100})` })));
-    } else if (d && d.status === 'completed') content = h('span', { class: 'lib-tag', 'data-tone': 'queued', text: 'Downloaded' });
-    else if (track && owned.has(songKey(track.artist, track.title))) content = h('span', { class: 'lib-tag', text: 'In library' });
+    if (dz.adding.has(id)) content = h('span', { class: 'od-dl' }, h('span', { class: 'lib-tag', text: 'Sending…' }), progressBar(null, true));
+    else if (p === 'downloading') {
+      content = h('span', { class: 'od-dl' },
+        h('span', { class: 'lib-tag', 'data-tone': 'queued', text: d.progress ? `Downloading ${Math.round(d.progress)}%` : 'Waiting…' }),
+        progressBar(d, !d.progress));
+    } else if (p === 'arriving') {
+      content = h('span', { class: 'od-dl' }, h('span', { class: 'lib-tag', 'data-tone': 'queued', text: 'Adding to library…' }), progressBar(d, true));
+    } else if (inLibrary) content = playButton(inLibrary);
+    else if (p === 'library' || p === 'downloaded') content = h('span', { class: 'lib-tag', 'data-tone': 'queued', text: 'Downloaded' });
     else {
       content = h('button', { class: 'request-btn od-add', type: 'button', onclick: (event) => { event.stopPropagation(); addSong(track); } },
-        icon('plus'), d && d.status === 'failed' ? 'Try again' : 'Add');
+        icon('plus'), p === 'failed' ? 'Try again' : 'Add');
     }
     cell.replaceChildren(content);
   }
@@ -1092,17 +1153,28 @@
     const recent = dz.downloads.slice(0, 8);
     parts.downloads.hidden = !recent.length;
     if (!recent.length) return;
-    const words = { inQueue: 'Waiting', downloading: 'Downloading', completed: 'Done', failed: 'Failed', withErrors: 'Done, with problems' };
     parts.downloads.replaceChildren(
       h('h3', { class: 'section-title', text: 'Downloads' }),
-      h('ul', { class: 'uploads od-downloads' }, recent.map((d) => h('li', {
-        'data-tone': d.status === 'completed' ? 'ok' : d.status === 'failed' ? 'error' : d.status === 'withErrors' ? 'warn' : '',
-        'data-state': d.status === 'downloading' || d.status === 'inQueue' ? 'sending' : '',
-      },
-      h('div', { class: 'upload-name' }, h('span', { text: `${d.artist} – ${d.title}` }),
-        h('small', { text: d.status === 'downloading' ? `${words.downloading} · ${Math.round(d.progress)}%` : d.error || words[d.status] || d.status })),
-      h('div', { class: 'bar' }, h('div', { class: 'fill', style: `transform: scaleX(${(d.progress || 0) / 100})` }))))),
-      h('p', { class: 'admin-hint', text: 'Finished songs join the library (and the radio) once the AutoDJ picks them up from the downloads folder.' }));
+      h('ul', { class: 'uploads od-downloads' }, recent.map((d) => {
+        const p = phase(d);
+        const song = p === 'library' && ownedSongs.get(songKey(d.artist, d.title));
+        const words = {
+          downloading: d.progress ? `Downloading · ${Math.round(d.progress)}%` : 'Waiting to download…',
+          arriving: 'Downloaded · adding to the library…',
+          library: 'In the library',
+          downloaded: d.status === 'withErrors' ? 'Downloaded, with problems' : 'Downloaded',
+          failed: d.error || 'Failed',
+        };
+        return h('li', {
+          'data-tone': p === 'library' ? 'ok' : p === 'failed' ? 'error' : d.status === 'withErrors' ? 'warn' : '',
+          'data-state': p === 'downloading' || p === 'arriving' ? 'sending' : '',
+        },
+        h('div', { class: 'od-dl-row' },
+          h('div', { class: 'upload-name' }, h('span', { text: `${d.artist} – ${d.title}` }), h('small', { text: words[p] })),
+          song ? playButton(song) : null),
+        progressBar(d, p === 'arriving' || (p === 'downloading' && !d.progress)));
+      })),
+      h('p', { class: 'admin-hint', text: 'Finished songs are added to the library (and the radio) automatically.' }));
   }
 
   function renderGet() {
@@ -1426,6 +1498,7 @@
     requestAnimationFrame(() => view.classList.add('open'));
     renderNow();
     renderMain();
+    if (dz.loaded) loadDownloads();
     if (!library.length) {
       await loadLibrary(false);
       renderNow();

@@ -123,6 +123,12 @@ An installable web player (PWA) for the Taco Music live stream.
   because deemix can't be called from the website (no CORS) and shouldn't be open to everyone.
   The bridge only lets in admins (it checks their sign-in with the request service) and only
   searches, adds single tracks (at most 30 a minute) and reads the download list.
+  Downloads are followed while the player is open: progress, then "Adding to library…" until the
+  song is in `library.json`, then a note and a Play button. For that to take seconds rather than a
+  restart, run `server/auto-rescan.sh` on the server once: it adds a watcher to the now-playing
+  service that rescans soon after anything in the music folder changes and has Liquidsoap reload
+  its `music` playlist, and makes `music/Deezer` readable by the service. Give the deemix service
+  `UMASK_SET=022` in `docker-compose.yml` so new downloads stay readable.
   - **Running it:** deemix and the bridge run with the AutoDJ, as two services in
     `~/autodj/docker-compose.yml` on its Docker network (the bridge reaches deemix as
     `http://deemix:6595`). Both are published on 127.0.0.1 only; the web server sends

@@ -2087,6 +2087,28 @@ body.od-open { overflow: hidden; }
 .od-dl-list:empty { display: none; }
 .od-downloads { max-height: 260px; margin-top: 0; margin-bottom: 8px; }
 .od-downloads .fill { background: var(--accent); }
+.od-dl-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.od-dl-row .od-add { flex: none; }
+.od-downloads .bar { height: 3px; }
+/* No percentage to show (waiting, or on its way into the library): a sliding stripe */
+.bar.od-indet { position: relative; overflow: hidden; }
+.bar.od-indet .fill { position: absolute; inset: 0; width: 40%; transform: none; animation: od-indet 1.2s ease-in-out infinite; }
+@keyframes od-indet { from { left: -40%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .bar.od-indet .fill { animation: none; left: 0; width: 100%; opacity: 0.5; } }
+.od-badge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-ink, #09090B);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
 .od-more { display: block; margin: 12px auto 0; }
 @media (max-width: 799px) {
   .od-songs.no-num.od-deezer li { grid-template-columns: 0 40px minmax(0, 1fr) auto auto; }

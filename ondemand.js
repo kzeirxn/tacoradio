@@ -3,7 +3,8 @@
 // On-demand player, for signed-in admins: the station's whole library to play like a music app
 // (home, songs, artists, albums, a queue, shuffle and repeat, downloads). Loaded by app.js only when
 // it's opened. Each song comes from the request service at GET /requests/admin/song/<id>, sent with
-// the admin sign-in, so only admins can play or download them.
+// the admin sign-in, so only admins can play or download them. "Get music" searches Deezer and adds
+// songs to the station through deemix, via the Deezer bridge (server/deezer-bridge.js).
 (() => {
   const TOKEN_KEY = 'taco-admin-token';
   const STATE_KEY = 'taco-od';
@@ -119,6 +120,7 @@
       album.songs.push(s);
       if (!album.cover && s.cover) album.cover = s.cover;
     }
+    owned = new Set(library.map((x) => songKey(x.artist, x.title)));
     artists = [...artistMap.values()].sort((a, b) => sortName(a.name).localeCompare(sortName(b.name)));
     albums = [...albumMap.values()].sort((a, b) => a.name.localeCompare(b.name));
     // Forget queued songs that have left the library
@@ -507,6 +509,10 @@
     parts.search = h('input', {
       type: 'search', placeholder: 'Search songs, artists and albums', autocomplete: 'off', enterkeyhint: 'search',
       oninput: () => {
+        if (route.name === 'get') {
+          dzSearchSoon(parts.search.value);
+          return;
+        }
         search = parts.search.value.trim().toLowerCase();
         if (search && route.name !== 'songs') go({ name: 'songs' }, true);
         else renderMain();
@@ -565,7 +571,8 @@
           nav('songs', 'Songs', 'music'),
           nav('artists', 'Artists', 'user'),
           nav('albums', 'Albums', 'disc'),
-          nav('queue', 'Queue', 'list-music')),
+          nav('queue', 'Queue', 'list-music'),
+          app.bridge ? nav('get', 'Get music', 'cloud-download') : null),
         h('button', { class: 'od-live', type: 'button', onclick: () => { pause(); close(); app.playLive(); } },
           icon('radio'), h('span', { text: 'Back to live radio' }))),
       h('section', { class: 'od-content' },
@@ -592,17 +599,25 @@
 
   function go(next, replace = false) {
     if (!replace && (next.name !== route.name || next.key !== route.key || next.artist !== route.artist)) history.push(route);
+    const leaving = route.name;
     route = next;
-    if (!['songs'].includes(route.name) && search) {
+    if (route.name === 'get') {
+      // Carry what was typed over to a Deezer search
+      search = '';
+      if (next.q !== undefined) parts.search.value = next.q;
+      else if (leaving !== 'get') parts.search.value = dz.q;
+      if (parts.search.value.trim() !== dz.q) dzSearch(parts.search.value);
+    } else if (route.name !== 'songs' && (search || leaving === 'get')) {
       search = '';
       parts.search.value = '';
     }
+    if (route.name !== 'get') stopDownloadsWatch();
     renderMain();
     parts.main.scrollTop = 0;
   }
 
   function back() {
-    if (search) {
+    if (search || route.name === 'get') {
       search = '';
       parts.search.value = '';
     }
@@ -623,13 +638,14 @@
       b.setAttribute('aria-current', on ? 'page' : 'false');
     }
     parts.back.hidden = !history.length && !search;
+    parts.search.placeholder = route.name === 'get' ? 'Search Deezer for songs to add' : 'Search songs, artists and albums';
     parts.queueBtn.classList.toggle('on', route.name === 'queue');
     renderNote();
     if (!library.length) {
       parts.main.replaceChildren(h('p', { class: 'empty', text: loadingLibrary ? 'Loading the library…' : 'The library is empty.' }));
       return;
     }
-    const render = { home: renderHome, songs: renderSongs, artists: renderArtists, artist: renderArtist, albums: renderAlbums, album: renderAlbum, queue: renderQueue }[route.name] || renderHome;
+    const render = { home: renderHome, songs: renderSongs, artists: renderArtists, artist: renderArtist, albums: renderAlbums, album: renderAlbum, queue: renderQueue, get: renderGet }[route.name] || renderHome;
     parts.main.replaceChildren(...render());
     markPlaying();
   }
@@ -729,6 +745,8 @@
         h('label', { class: 'lib-sort' }, 'Sort', sortSelect)),
       found.length ? h('div', { class: 'od-grid od-grid-row od-found' }, found) : null,
       songs.length ? songList(songs) : h('p', { class: 'empty', text: 'Nothing in the library matches that.' }),
+      search && app.bridge ? h('button', { class: 'od-find-more', type: 'button', onclick: () => go({ name: 'get', q: parts.search.value.trim() }) },
+        icon('cloud-download'), h('span', {}, h('strong', { text: `Not here? Search Deezer for “${parts.search.value.trim()}”` }), h('small', { text: 'Add songs the station doesn’t have yet' }))) : null,
     ].filter(Boolean);
   }
 
@@ -857,10 +875,264 @@
   function markPlaying() {
     const id = state.queue[state.index];
     for (const row of parts.main.querySelectorAll('.od-songs li')) {
-      const on = row.dataset.q ? Number(row.dataset.q) === state.index : row.dataset.id === id;
+      const on = row.dataset.q ? Number(row.dataset.q) === state.index : !!id && row.dataset.id === id;
       row.classList.toggle('od-current', on);
       row.classList.toggle('od-paused', on && audio.paused);
     }
+  }
+
+  // ---- Get music: search Deezer and add songs through deemix (the Deezer bridge) ----
+
+  const dz = {
+    q: '', // the search shown
+    results: [],
+    total: 0,
+    next: null,
+    loading: false,
+    error: '',
+    downloads: [], // deemix's downloads, newest first
+    adding: new Set(), // Deezer ids being sent to deemix
+    seq: 0,
+    timer: 0,
+    watch: 0,
+    refreshAt: 0,
+    rows: new Map(), // Deezer id -> its status cell, updated in place
+  };
+  let owned = new Set();
+  const preview = new Audio();
+  let previewing = '';
+
+  // "Artist - Title" boiled down, so the library's copy and Deezer's match despite small differences
+  function songKey(artist, title) {
+    const clean = (v) => String(v || '').toLowerCase()
+      .replace(/\s*[([][^)\]]*?(remaster|single version|album version|radio edit|mono|stereo|feat|ft\.)[^)\]]*?[)\]]/g, '')
+      .replace(/\s+-\s+.*(remaster|single version|album version|radio edit).*$/, '')
+      .replace(/\b(feat|ft)\.?\s.*$/, '')
+      .replace(/&/g, 'and')
+      .replace(/[^a-z0-9]+/g, '');
+    return `${clean(artist)}|${clean(title)}`;
+  }
+
+  async function bridge(path, options = {}) {
+    let res;
+    try {
+      res = await fetch(`${app.bridge}/${path}`, {
+        ...options,
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${token()}`, ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+      });
+    } catch {
+      throw new SongError('bridge', 'Couldn’t reach the Deezer bridge. Is it running? (See the README.)');
+    }
+    const reply = await res.json().catch(() => null);
+    if (res.status === 401) throw new SongError('auth', 'Your sign-in has run out. Sign in again on the admin page.');
+    if (!res.ok || !reply) throw new SongError('bridge', (reply && reply.error) || `The Deezer bridge answered ${res.status}.`);
+    return reply;
+  }
+
+  function dzSearchSoon(text) {
+    clearTimeout(dz.timer);
+    dz.timer = setTimeout(() => dzSearch(text), 350);
+  }
+
+  async function dzSearch(text, more = false) {
+    const q = text.trim();
+    const seq = ++dz.seq;
+    if (!more) {
+      dz.q = q;
+      dz.results = [];
+      dz.next = null;
+      dz.total = 0;
+      dz.error = '';
+    }
+    if (!q) {
+      dz.loading = false;
+      if (route.name === 'get') renderMain();
+      return;
+    }
+    dz.loading = true;
+    if (route.name === 'get' && !more) renderMain();
+    try {
+      const reply = await bridge(`search?q=${encodeURIComponent(q)}&start=${more ? dz.next : 0}`);
+      if (seq !== dz.seq) return;
+      dz.results = more ? [...dz.results, ...reply.tracks] : reply.tracks;
+      dz.total = reply.total;
+      dz.next = reply.next;
+    } catch (err) {
+      if (seq !== dz.seq) return;
+      dz.error = err.message;
+      if (err.kind === 'auth') failed(err);
+    }
+    dz.loading = false;
+    if (route.name === 'get') renderMain();
+  }
+
+  // Downloads: checked every 2 seconds while any is going, every 15 otherwise, only on this page
+  async function loadDownloads() {
+    try {
+      const reply = await bridge('queue');
+      const before = new Set(dz.downloads.filter((d) => d.status === 'completed').map((d) => d.uuid));
+      dz.downloads = reply.downloads || [];
+      // Something finished: look at the library again soon, for when the AutoDJ has added it
+      if (dz.loaded && dz.downloads.some((d) => d.status === 'completed' && !before.has(d.uuid))) dz.refreshAt = Date.now() + 15000;
+      dz.loaded = true;
+    } catch { /* shown on the next search */ }
+    if (dz.refreshAt && Date.now() > dz.refreshAt) {
+      dz.refreshAt = 0;
+      await loadLibrary(true);
+    }
+    if (route.name === 'get') {
+      renderDownloads();
+      for (const [id, cell] of dz.rows) renderStatus(cell, id);
+    }
+    watchDownloads();
+  }
+
+  function watchDownloads() {
+    clearTimeout(dz.watch);
+    if (!isOpen || route.name !== 'get') return;
+    const busy = dz.adding.size || dz.downloads.some((d) => d.status === 'inQueue' || d.status === 'downloading');
+    dz.watch = setTimeout(loadDownloads, busy ? 2000 : 15000);
+  }
+
+  function stopDownloadsWatch() {
+    clearTimeout(dz.watch);
+    dz.watch = 0;
+    if (previewing) stopPreview();
+  }
+
+  async function addSong(track) {
+    const id = String(track.id);
+    dz.adding.add(id);
+    renderStatusFor(id);
+    try {
+      await bridge('add', { method: 'POST', body: JSON.stringify({ id }) });
+      app.toast(`Downloading “${track.title}”`, { sub: 'It joins the library once it’s done.', img: track.cover, ms: 3000 });
+      await loadDownloads();
+    } catch (err) {
+      app.toast(err.message);
+      if (err.kind === 'auth') failed(err);
+    }
+    dz.adding.delete(id);
+    renderStatusFor(id);
+    watchDownloads();
+  }
+
+  function downloadOf(id) {
+    return dz.downloads.find((d) => String(d.id) === String(id));
+  }
+
+  function renderStatusFor(id) {
+    const cell = dz.rows.get(String(id));
+    if (cell) renderStatus(cell, String(id));
+  }
+
+  function renderStatus(cell, id) {
+    const track = dz.results.find((t) => String(t.id) === id);
+    const d = downloadOf(id);
+    let content;
+    if (dz.adding.has(id)) content = h('span', { class: 'lib-tag', text: 'Adding…' });
+    else if (d && (d.status === 'inQueue' || d.status === 'downloading')) {
+      content = h('span', { class: 'od-dl' }, h('span', { class: 'lib-tag', 'data-tone': 'queued', text: d.progress ? `${Math.round(d.progress)}%` : 'Queued' }),
+        h('span', { class: 'bar' }, h('span', { class: 'fill', style: `transform: scaleX(${(d.progress || 0) / 100})` })));
+    } else if (d && d.status === 'completed') content = h('span', { class: 'lib-tag', 'data-tone': 'queued', text: 'Downloaded' });
+    else if (track && owned.has(songKey(track.artist, track.title))) content = h('span', { class: 'lib-tag', text: 'In library' });
+    else {
+      content = h('button', { class: 'request-btn od-add', type: 'button', onclick: (event) => { event.stopPropagation(); addSong(track); } },
+        icon('plus'), d && d.status === 'failed' ? 'Try again' : 'Add');
+    }
+    cell.replaceChildren(content);
+  }
+
+  function togglePreview(track, button) {
+    const id = String(track.id);
+    if (previewing === id) {
+      stopPreview();
+      return;
+    }
+    if (!track.preview) {
+      app.toast('Deezer has no preview of this one.');
+      return;
+    }
+    stopPreview();
+    if (!audio.paused) {
+      wanted = false;
+      audio.pause();
+    }
+    app.stopLive();
+    previewing = id;
+    preview.src = track.preview;
+    preview.volume = audio.volume;
+    preview.play().catch(() => stopPreview());
+    button.classList.add('on');
+    setIcon(button, 'pause');
+  }
+
+  function stopPreview() {
+    preview.pause();
+    preview.removeAttribute('src');
+    previewing = '';
+    for (const b of parts.main.querySelectorAll('.od-preview.on')) {
+      b.classList.remove('on');
+      setIcon(b, 'play');
+    }
+  }
+
+  preview.addEventListener('ended', stopPreview);
+  audio.addEventListener('play', () => { if (previewing) stopPreview(); });
+
+  function renderDownloads() {
+    if (!parts.downloads) return;
+    const recent = dz.downloads.slice(0, 8);
+    parts.downloads.hidden = !recent.length;
+    if (!recent.length) return;
+    const words = { inQueue: 'Waiting', downloading: 'Downloading', completed: 'Done', failed: 'Failed', withErrors: 'Done, with problems' };
+    parts.downloads.replaceChildren(
+      h('h3', { class: 'section-title', text: 'Downloads' }),
+      h('ul', { class: 'uploads od-downloads' }, recent.map((d) => h('li', {
+        'data-tone': d.status === 'completed' ? 'ok' : d.status === 'failed' ? 'error' : d.status === 'withErrors' ? 'warn' : '',
+        'data-state': d.status === 'downloading' || d.status === 'inQueue' ? 'sending' : '',
+      },
+      h('div', { class: 'upload-name' }, h('span', { text: `${d.artist} – ${d.title}` }),
+        h('small', { text: d.status === 'downloading' ? `${words.downloading} · ${Math.round(d.progress)}%` : d.error || words[d.status] || d.status })),
+      h('div', { class: 'bar' }, h('div', { class: 'fill', style: `transform: scaleX(${(d.progress || 0) / 100})` }))))),
+      h('p', { class: 'admin-hint', text: 'Finished songs join the library (and the radio) once the AutoDJ picks them up from the downloads folder.' }));
+  }
+
+  function renderGet() {
+    dz.rows.clear();
+    parts.downloads = h('section', { class: 'od-dl-list' });
+    renderDownloads();
+    if (!dz.watch) {
+      dz.watch = -1; // loading
+      loadDownloads();
+    }
+    const list = h('ol', { class: 'history od-songs od-deezer no-num' });
+    for (const t of dz.results) {
+      const status = h('span', { class: 'od-dz-status' });
+      dz.rows.set(String(t.id), status);
+      renderStatus(status, String(t.id));
+      const previewBtn = h('button', { class: 'icon-btn small od-preview', type: 'button', 'aria-label': `Preview ${t.title}`, title: '30-second preview', disabled: !t.preview, onclick: (event) => { event.stopPropagation(); togglePreview(t, previewBtn); } }, icon(previewing === String(t.id) ? 'pause' : 'play'));
+      if (previewing === String(t.id)) previewBtn.classList.add('on');
+      list.append(h('li', {},
+        h('span', { class: 'od-num' }),
+        app.makeThumb(t.cover),
+        h('div', { class: 'h-text' }, h('span', { class: 'h-title', text: t.explicit ? `${t.title} 🅴` : t.title }), h('span', { class: 'h-artist', text: t.artist })),
+        h('span', { class: 'od-album', text: t.album || '' }),
+        h('span', { class: 'od-acts' }, previewBtn),
+        h('span', { class: 'od-len', text: t.duration ? app.formatTime(t.duration) : '' }),
+        status));
+    }
+    return [
+      heading('Get music', 'Search Deezer and add songs the station doesn’t have yet.'),
+      parts.downloads,
+      dz.error ? h('p', { class: 'od-note', text: dz.error }) : null,
+      dz.q && !dz.error ? h('h3', { class: 'section-title', text: dz.loading && !dz.results.length ? `Searching Deezer for “${dz.q}”…` : `${plural(dz.total, 'result', 'results')} on Deezer for “${dz.q}”` }) : null,
+      dz.results.length ? list : null,
+      dz.next !== null && dz.results.length ? h('button', { class: 'link-btn od-more', type: 'button', text: dz.loading ? 'Loading…' : 'Show more', onclick: () => dzSearch(dz.q, true) }) : null,
+      !dz.q && !dz.error ? h('p', { class: 'empty', text: 'Type in the search box above to find songs on Deezer.' }) : null,
+      dz.q && !dz.loading && !dz.results.length && !dz.error ? h('p', { class: 'empty', text: 'Nothing on Deezer matches that.' }) : null,
+    ].filter(Boolean);
   }
 
   // ---- The player bar ----
@@ -966,6 +1238,7 @@
   function close() {
     if (!isOpen) return;
     isOpen = false;
+    stopDownloadsWatch();
     view.classList.remove('open');
     document.body.classList.remove('od-open');
     setTimeout(() => { if (!isOpen) view.hidden = true; }, 250);
@@ -981,9 +1254,10 @@
       && document.activeElement.type !== 'range';
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (search) {
+      if (search || (route.name === 'get' && parts.search.value)) {
         search = '';
         parts.search.value = '';
+        if (route.name === 'get') dzSearch('');
         renderMain();
       } else close();
     } else if (event.key === ' ' && !typing && !(event.target.closest && event.target.closest('button, li'))) {

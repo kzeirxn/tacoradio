@@ -2027,6 +2027,48 @@ body.od-open { overflow: hidden; }
 .od-grid-row .od-card { content-visibility: visible; }
 .od-head .link-btn { display: inline-flex; align-items: center; gap: 6px; }
 .od-head .link-btn svg { width: 15px; height: 15px; }
+/* Get music */
+.od-find-more {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.od-find-more:hover { background: var(--surface); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.od-find-more svg { flex: none; width: 20px; height: 20px; color: var(--accent); }
+.od-find-more span { display: flex; flex-direction: column; gap: 2px; }
+.od-find-more strong { font-size: 14px; font-weight: 550; }
+.od-find-more small { font-size: 12.5px; color: var(--muted); }
+.od-songs.no-num.od-deezer li { grid-template-columns: 0 40px minmax(0, 1.4fr) minmax(0, 1fr) auto 44px 104px; cursor: default; }
+.od-deezer .od-num { visibility: hidden; margin-right: -12px; }
+.od-deezer .od-acts { opacity: 1; }
+.od-preview.on { color: var(--accent); }
+.od-preview use { fill: currentColor; stroke-width: 1.5; }
+.od-dz-status { display: flex; justify-content: flex-end; }
+.od-add { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; }
+.od-add svg { width: 14px; height: 14px; }
+.od-dl { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; width: 84px; }
+.od-dl .bar { width: 100%; height: 3px; }
+.od-dl .fill { display: block; background: var(--accent); transition: transform 0.4s ease; }
+.od-dl-list { margin-bottom: 24px; }
+.od-dl-list:empty { display: none; }
+.od-downloads { max-height: 260px; margin-top: 0; margin-bottom: 8px; }
+.od-downloads .fill { background: var(--accent); }
+.od-more { display: block; margin: 12px auto 0; }
+@media (max-width: 799px) {
+  .od-songs.no-num.od-deezer li { grid-template-columns: 0 40px minmax(0, 1fr) auto auto; }
+  .od-deezer .od-acts .icon-btn { display: grid !important; }
+}
+
 body.od-open .toasts { bottom: calc(108px + env(safe-area-inset-bottom)); }
 
 .od-card {

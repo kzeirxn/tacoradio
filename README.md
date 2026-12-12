@@ -109,6 +109,39 @@ An installable web player (PWA) for the Taco Music live stream.
     the sign-in to a plain audio link, so very big files (FLAC, WAV) are slow to start; sending MP3
     or AAC, transcoding if needed, keeps it quick. Until the server has this, the player says so
     and the library can still be browsed.
+- **Get music** (in the library player): search Deezer, hear a 30-second preview, and add songs the
+  station doesn't have, downloaded by the station's deemix. Songs already in the library are marked
+  (ignoring labels like "Remastered" or "Single Version"), downloads show their progress, and a
+  library search that finds nothing offers to look on Deezer instead. It goes through the **Deezer
+  bridge** (`server/deezer-bridge.js`, `DEEZER_BRIDGE` at the top of `app.js`; empty hides the page),
+  because deemix can't be called from the website (no CORS) and shouldn't be open to everyone.
+  The bridge only lets in admins (it checks their sign-in with the request service) and only
+  searches, adds single tracks (at most 30 a minute) and reads the download list.
+  - **Running the bridge** on the server (Node 18+, nothing to install), next to deemix:
+    `PORT=6596 DEEMIX_URL=http://127.0.0.1:6595 node server/deezer-bridge.js`, or as a service in
+    `~/autodj/docker-compose.yml`:
+    ```yaml
+    deezer-bridge:
+      image: node:20-alpine
+      restart: unless-stopped
+      network_mode: host
+      volumes: ["./deezer-bridge.js:/app/bridge.js:ro"]
+      environment:
+        PORT: "6596"
+        DEEMIX_URL: "http://127.0.0.1:6595"
+        REQUEST_API: "https://icecast.tacogroup.uk/requests"
+        ALLOW_ORIGIN: "https://music.tacogroup.uk"
+      command: node /app/bridge.js
+    ```
+    Then send `https://a.tacogroup.uk/bridge/` to `127.0.0.1:6596` in the web server (nginx:
+    `location /bridge/ { proxy_pass http://127.0.0.1:6596; }`).
+  - **Where downloads go:** deemix saves to `/downloads/` inside its container. Map that folder
+    into the AutoDJ's music, e.g. `- /root/autodj/music/deezer:/downloads` in deemix's `volumes`, so
+    new songs land in `~/autodj/music/deezer/` and the AutoDJ picks them up. deemix's quality is
+    set to 128 kbps MP3 (`maxBitrate` 1); 3 is 320 kbps.
+  - **Lock deemix down:** it answers anyone on the internet without a password, so anyone could use
+    the station's Deezer account or change its settings. Publish its port on 127.0.0.1 only
+    (`"127.0.0.1:6595:6595"`) and put a password on `a.tacogroup.uk` for everything but `/bridge/`.
 - **Look:** a quiet, neutral dark layout (solid surfaces, thin borders, no glass), set in Inter, with
   one stroked icon set ([Lucide](https://lucide.dev), ISC licence) drawn once as a sprite at the top
   of `index.html` and reused everywhere, the admin page included. The accent comes from the playing
@@ -167,6 +200,7 @@ used while connecting.
 | `index.html`, `styles.css`, `app.js` | The player |
 | `admin.js` | The station admin page, loaded when it's opened |
 | `ondemand.js` | The on-demand library player for admins, loaded when it's opened |
+| `server/deezer-bridge.js` | Runs on the server: lets the library player search Deezer and add songs through deemix |
 | `manifest.webmanifest` | App name, colours and icons for installing |
 | `sw.js` | Service worker: always loads the latest app, and keeps a copy so it opens offline |
 | `fonts/` | Inter, the app's font, bundled so it works offline (SIL Open Font License, see `fonts/OFL.txt`) |

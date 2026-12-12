@@ -17,6 +17,9 @@ const REQUEST_API = 'https://icecast.tacogroup.uk/requests';
 const LIVE_URL = `${REQUEST_API}/live`;
 const LIKE_API = `${REQUEST_API}/like`;
 const CHARTS_URL = `${REQUEST_API}/charts`;
+// The Deezer bridge (server/deezer-bridge.js), for adding songs from Deezer in the library player.
+// Empty to hide "Get music".
+const DEEZER_BRIDGE = 'https://a.tacogroup.uk/bridge';
 // How often to check the feed: without live updates often enough that a skipped song shows up
 // within a couple of seconds; with them, just for the listener count and recently played
 const POLL_MS = 2000;
@@ -2392,7 +2395,7 @@ function openLibraryPlayer() {
     });
   }
   onDemandLoading.then(() => window.TacoOnDemand.open({
-    api: REQUEST_API, formatTime, makeThumb, toast, openAdmin,
+    api: REQUEST_API, bridge: DEEZER_BRIDGE, formatTime, makeThumb, toast, openAdmin,
     library: (fresh) => loadLibrary(fresh).then(() => library || []),
     stopLive: () => { if (wantPlaying) stop(); },
     playLive: () => { if (!wantPlaying) play(); selectTab('playing'); },

@@ -43,27 +43,19 @@
     return el;
   }
 
+  // The admin page uses the player's icon set (the <symbol>s at the top of index.html)
   const ICONS = {
-    close: 'M5.3 5.3a1 1 0 0 1 1.4 0L12 10.6l5.3-5.3a1 1 0 1 1 1.4 1.4L13.4 12l5.3 5.3a1 1 0 0 1-1.4 1.4L12 13.4l-5.3 5.3a1 1 0 0 1-1.4-1.4l5.3-5.3-5.3-5.3a1 1 0 0 1 0-1.4z',
-    up: 'M12 5.6a1 1 0 0 1 .7.3l6 6a1 1 0 0 1-1.4 1.4L12 8 6.7 13.3a1 1 0 0 1-1.4-1.4l6-6a1 1 0 0 1 .7-.3z',
-    down: 'M5.3 10.7a1 1 0 0 1 1.4 0L12 16l5.3-5.3a1 1 0 1 1 1.4 1.4l-6 6a1 1 0 0 1-1.4 0l-6-6a1 1 0 0 1 0-1.4z',
-    skip: 'M5 6.2v11.6a1 1 0 0 0 1.55.83L15 13v4.8a1 1 0 1 0 2 0V6.2a1 1 0 1 0-2 0V11L6.55 5.37A1 1 0 0 0 5 6.2z',
-    plus: 'M12 4a1 1 0 0 1 1 1v6h6a1 1 0 1 1 0 2h-6v6a1 1 0 1 1-2 0v-6H5a1 1 0 1 1 0-2h6V5a1 1 0 0 1 1-1z',
-    next: 'M5 5a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1zm7 3a1 1 0 0 1 .7.3l5 5a1 1 0 0 1-1.4 1.4L13 11.4V19a1 1 0 1 1-2 0v-7.6l-3.3 3.3a1 1 0 0 1-1.4-1.4l5-5A1 1 0 0 1 12 8z',
-    shuffle: 'M16.3 3.3a1 1 0 0 1 1.4 0l3 3a1 1 0 0 1 0 1.4l-3 3a1 1 0 0 1-1.4-1.4L17.6 8H16c-1.4 0-2.4.6-3.3 1.8l-4.1 5.6A6 6 0 0 1 3.9 18H3a1 1 0 1 1 0-2h.9a4 4 0 0 0 3.1-1.8l4.1-5.6A6 6 0 0 1 16 6h1.6l-1.3-1.3a1 1 0 0 1 0-1.4zM3 6h.9a6 6 0 0 1 4.3 1.9 1 1 0 0 1-1.5 1.4A4 4 0 0 0 3.9 8H3a1 1 0 1 1 0-2zm13.3 7.3a1 1 0 0 1 1.4 0l3 3a1 1 0 0 1 0 1.4l-3 3a1 1 0 0 1-1.4-1.4l1.3-1.3H16a6 6 0 0 1-4.3-1.9 1 1 0 0 1 1.5-1.4A4 4 0 0 0 16 16h1.6l-1.3-1.3a1 1 0 0 1 0-1.4z',
-    refresh: 'M12 4a8 8 0 0 1 7.4 5H17a1 1 0 1 0 0 2h4a1 1 0 0 0 1-1V6a1 1 0 1 0-2 0v1.4A10 10 0 0 0 2.05 11a1 1 0 1 0 2 .2A8 8 0 0 1 12 4zm9.05 8.9a1 1 0 0 0-1.1.9A8 8 0 0 1 4.6 15H7a1 1 0 1 0 0-2H3a1 1 0 0 0-1 1v4a1 1 0 1 0 2 0v-1.4a10 10 0 0 0 17.95-3.6 1 1 0 0 0-.9-1.1z',
-    dice: 'M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zm0 2a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H6zm2.5 2a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm7 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM12 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM8.5 14a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm7 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z',
-    download: 'M12 3a1 1 0 0 1 1 1v8.6l2.3-2.3a1 1 0 0 1 1.4 1.4l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 0 1 1.4-1.4l2.3 2.3V4a1 1 0 0 1 1-1zM5 14a1 1 0 0 1 1 1v3h12v-3a1 1 0 1 1 2 0v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a1 1 0 0 1 1-1z',
-    upload: 'M12 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-1.4 1.4L13 6.4V15a1 1 0 1 1-2 0V6.4L8.7 8.7a1 1 0 0 1-1.4-1.4l4-4A1 1 0 0 1 12 3zM5 14a1 1 0 0 1 1 1v3h12v-3a1 1 0 1 1 2 0v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a1 1 0 0 1 1-1z',
+    close: 'x', up: 'arrow-up', down: 'arrow-down', skip: 'skip', plus: 'plus', next: 'play-next',
+    shuffle: 'shuffle', refresh: 'refresh', dice: 'dice', download: 'download', upload: 'upload',
   };
 
   function icon(name) {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('aria-hidden', 'true');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', ICONS[name]);
-    svg.append(path);
+    const use = document.createElementNS(ns, 'use');
+    use.setAttribute('href', `#i-${ICONS[name]}`);
+    svg.append(use);
     return svg;
   }
 

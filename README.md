@@ -56,7 +56,9 @@ An installable web player (PWA) for the Taco Music live stream.
   on), always on, or off. Changing it while playing switches streams straight away. If the server
   doesn't have the small stream, the normal one is used.
 - **Layout:** laid out like an app, with five views: Playing, Lyrics, Request, Top and Recent. On
-  phones they're in a tab bar along the bottom; on wide screens, in a sidebar. Playing is the big
+  phones they're in a tab bar along the bottom; on wide screens, in a sidebar with the brand at the
+  top and the live status, listener count and ⋯ menu at its foot. The sidebar collapses to a rail of
+  icons (the button beside the brand), remembered on the device. Playing is the big
   player (the cover above the song on phones, beside it on wide screens). On the other views the
   player shrinks to a bar (above the tab bar on phones, along the bottom on wide screens), and tapping
   it opens Playing again. Only the view in the middle scrolls, and the app opens on Playing.
@@ -90,10 +92,12 @@ An installable web player (PWA) for the Taco Music live stream.
   turns big pieces away); the server turns away duplicates. Each added song is then checked on
   SyncLRC from the admin's browser, within the same limit as the lyrics, so a big batch is checked
   over a few minutes; each row says what was found, and the summary counts songs without timed lyrics.
-- **Look:** a dark, glassy layout, two columns on wide screens. The colours come from the playing
-  song's cover (an accent and two tints, with the cover blurred behind everything); with no cover,
-  the station's own aqua and iris (`BRAND_THEME`). The data saver and the admin page sit in the ⋯
-  menu at the top.
+- **Look:** a quiet, neutral dark layout (solid surfaces, thin borders, no glass), set in Inter, with
+  one stroked icon set ([Lucide](https://lucide.dev), ISC licence) drawn once as a sprite at the top
+  of `index.html` and reused everywhere, the admin page included. The accent comes from the playing
+  song's cover; with no cover, the station's aqua (`BRAND_THEME`). The blurred cover shows clearly
+  behind Playing and the full-screen lyrics, and is dimmed right down (and drawn at 15 frames a
+  second) behind the other views. The data saver and the admin page sit in the ⋯ menu.
 
 These are set at the top of `app.js`.
 
@@ -147,7 +151,7 @@ used while connecting.
 | `admin.js` | The station admin page, loaded when it's opened |
 | `manifest.webmanifest` | App name, colours and icons for installing |
 | `sw.js` | Service worker: always loads the latest app, and keeps a copy so it opens offline |
-| `fonts/` | Bricolage Grotesque, the display font, bundled so it works offline (SIL Open Font License, see `fonts/OFL.txt`) |
+| `fonts/` | Inter, the app's font, bundled so it works offline (SIL Open Font License, see `fonts/OFL.txt`) |
 | `icons/` | `logo.svg` is the Taco logo; `icon.svg` and `icon-maskable.svg` put it on the aqua-to-iris gradient, and the PNGs are rendered from those |
 
 ## Hosting

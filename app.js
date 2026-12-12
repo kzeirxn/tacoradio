@@ -683,8 +683,11 @@ function listenForBeat(t, dt) {
 
 function drawAmbient(t) {
   ambient.frame = 0;
-  // Phones redraw at most 30 times a second, to save battery
-  if (isMobile && ambient.last && t - ambient.last < 30 && ambient.beat < 0.05) {
+  // Phones redraw at most 30 times a second, to save battery; behind the other views, where the
+  // background is dimmed right down, every device does at most 15
+  const backdropDimmed = els.app.dataset.view !== 'playing' && !document.body.classList.contains('lyrics-open');
+  const minGap = backdropDimmed ? 64 : isMobile ? 30 : 0;
+  if (minGap && ambient.last && t - ambient.last < minGap && ambient.beat < 0.05) {
     ambient.frame = requestAnimationFrame(drawAmbient);
     return;
   }
@@ -1000,7 +1003,6 @@ function applyTheme(theme) {
   style.setProperty('--tint-2', theme.tint2);
   style.setProperty('--accent', theme.accent);
   style.setProperty('--accent-ink', theme.ink);
-  els.themeColor.setAttribute('content', theme.tint1);
 }
 
 function loadImage(src, cors) {
@@ -2392,6 +2394,23 @@ tabs.forEach((t, i) => {
 });
 selectTab('playing');
 try { localStorage.removeItem('taco-tab'); } catch { /* storage unavailable */ }
+
+// ---- Sidebar (wide screens): full, or collapsed to a rail of icons ----
+
+const sidebarToggle = $('sidebar-toggle');
+
+function setSidebar(collapsed, save) {
+  if (collapsed) els.app.dataset.sidebar = 'collapsed';
+  else delete els.app.dataset.sidebar;
+  sidebarToggle.setAttribute('aria-pressed', String(collapsed));
+  const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  sidebarToggle.setAttribute('aria-label', label);
+  sidebarToggle.title = label;
+  if (save) try { localStorage.setItem('taco-sidebar', collapsed ? 'collapsed' : 'full'); } catch { /* storage unavailable */ }
+}
+
+try { setSidebar(localStorage.getItem('taco-sidebar') === 'collapsed', false); } catch { setSidebar(false, false); }
+sidebarToggle.addEventListener('click', () => setSidebar(els.app.dataset.sidebar !== 'collapsed', true));
 
 // The player bar (on the other views) opens the big player, except where a button was pressed
 els.player.addEventListener('click', (event) => {

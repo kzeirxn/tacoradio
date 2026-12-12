@@ -2396,6 +2396,11 @@ function openLibraryPlayer() {
   }
   onDemandLoading.then(() => window.TacoOnDemand.open({
     api: REQUEST_API, bridge: DEEZER_BRIDGE, formatTime, makeThumb, toast, openAdmin,
+    // The live lyrics' own pieces, so on-demand songs get the same lyrics (and the same SyncLRC limit)
+    lyrics: {
+      findLyrics, readLyrics, buildLines, plainLyrics, syncWords, syncGap,
+      synclrc, lyricsParams, fitLyrics, rememberLyrics, retryMs: KARAOKE_RETRY_MS, reduceMotion,
+    },
     library: (fresh) => loadLibrary(fresh).then(() => library || []),
     stopLive: () => { if (wantPlaying) stop(); },
     playLive: () => { if (!wantPlaying) play(); selectTab('playing'); },

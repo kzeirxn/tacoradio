@@ -97,7 +97,10 @@ An installable web player (PWA) for the Taco Music live stream.
   page, or `#library`. Home (shuffle everything, recently played, albums and artists to explore),
   Songs (sort and search, which also finds artists and albums), Artists and Albums pages, and a
   Queue. Shuffle, repeat (all or one), play next, add to queue, seek, volume, media keys and the
-  lock screen, and a download button for each song. It remembers the queue and where it was. Playing
+  lock screen, and a download button for each song. **Lyrics** (the microphone button) are the live
+  player's: SyncLRC, word by word where it has them, fitted to the station's recording, with the
+  held-word glow and the waiting dots, following the song's own clock, so seeking and pausing just
+  work; tap a line to jump there. It remembers the queue and where it was. Playing
   something pauses the live radio, and starting the radio pauses it; closed, it keeps playing in a
   small player in the corner. Escape clears the search, then closes; space plays and pauses; `/`
   searches.

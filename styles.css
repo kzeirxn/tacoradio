@@ -2027,6 +2027,30 @@ body.od-open { overflow: hidden; }
 .od-grid-row .od-card { content-visibility: visible; }
 .od-head .link-btn { display: inline-flex; align-items: center; gap: 6px; }
 .od-head .link-btn svg { width: 15px; height: 15px; }
+/* Lyrics, in the library player */
+.od-main.od-main-lyrics { display: flex; flex-direction: column; padding-bottom: 8px; overflow: hidden; }
+.od-main-lyrics > * { width: 100%; max-width: 880px; margin-left: auto; margin-right: auto; }
+.od-lyrics-head { flex: none; display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.od-lyrics-cover { flex: none; width: 48px; height: 48px; border-radius: var(--radius-sm); object-fit: cover; box-shadow: 0 0 0 1px var(--line); }
+.od-lyrics-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.od-lyrics-meta strong,
+.od-lyrics-meta span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.od-lyrics-meta strong { font-size: 15px; font-weight: 600; }
+.od-lyrics-meta span { font-size: 13px; color: var(--muted); }
+.od-lyrics-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.od-lyrics-box { flex: 1; max-height: none; }
+.od-lyrics-box[data-synced="true"] { padding: 18dvh 0 46dvh; }
+.od-lyrics-box:not([data-synced="true"]) { padding: 16px 0 40px; }
+.od-lyrics-box .line { font-size: clamp(26px, 2.8vw, 40px); cursor: pointer; }
+.od-lyrics-box .line.gap { cursor: default; }
+.od-lyrics-box .line:not(.gap):hover { opacity: 0.85; }
+.od-lyrics-stage .lyrics-status[data-kind="idle"],
+.od-lyrics-stage .lyrics-status[data-kind="loading"],
+.od-lyrics-stage .lyrics-status[data-kind="none"],
+.od-lyrics-stage .lyrics-status[data-kind="instrumental"],
+.od-lyrics-stage .lyrics-status[data-kind="error"] { margin: auto 0; }
+.od-main-lyrics .credit { flex: none; margin-top: 8px; }
+
 /* Get music */
 .od-find-more {
   display: flex;
@@ -2390,8 +2414,8 @@ body.lyrics-open .od-mini { display: none; }
   .od-acts .icon-btn:not([data-act="queue"]):not([data-act="remove"]) { display: none; }
 
   .od-bar {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "now buttons" "time time";
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "now extra buttons" "time time time";
     gap: 6px 8px;
     padding-top: 8px;
   }
@@ -2402,7 +2426,9 @@ body.lyrics-open .od-mini { display: none; }
   .od-buttons { grid-area: buttons; gap: 2px; }
   .od-buttons .od-toggle { display: none; }
   .od-time { grid-area: time; max-width: none; }
-  .od-extra { display: none; }
+  .od-extra { grid-area: extra; }
+  .od-extra > :not(.od-lyrics-btn) { display: none; }
+  .od-lyrics-box .line { font-size: clamp(24px, 7vw, 30px); }
 }
 
 /* ---- Tablets ---- */

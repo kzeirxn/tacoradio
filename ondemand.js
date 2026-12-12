@@ -547,6 +547,7 @@
         if (audio.duration) audio.currentTime = (parts.seek.value / 1000) * audio.duration;
       },
     });
+    parts.lyricsBtn = h('button', { class: 'icon-btn od-toggle od-lyrics-btn', type: 'button', 'aria-label': 'Lyrics', title: 'Lyrics', onclick: () => (route.name === 'lyrics' ? back() : go({ name: 'lyrics' })) }, icon('mic'));
     parts.queueBtn = h('button', { class: 'icon-btn od-toggle', type: 'button', 'aria-label': 'Queue', title: 'Queue', onclick: () => (route.name === 'queue' ? back() : go({ name: 'queue' })) }, icon('list-music'));
     parts.download = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Download this song', title: 'Download', onclick: () => { const s = current(); if (s) download(s.id); } }, icon('download'));
     parts.volume = h('input', {
@@ -586,7 +587,7 @@
         h('div', { class: 'od-controls' },
           h('div', { class: 'od-buttons' }, parts.shuffle, parts.prev, parts.play, parts.next, parts.repeat),
           h('div', { class: 'od-time' }, parts.elapsed, parts.seek, parts.duration)),
-        h('div', { class: 'od-extra' }, parts.queueBtn, parts.download,
+        h('div', { class: 'od-extra' }, parts.lyricsBtn, parts.queueBtn, parts.download,
           h('label', { class: 'volume od-volume' }, icon('volume-high'), parts.volume))),
     );
   }
@@ -612,6 +613,7 @@
       parts.search.value = '';
     }
     if (route.name !== 'get') stopDownloadsWatch();
+    if (route.name !== 'lyrics') stopLyricsClock();
     renderMain();
     parts.main.scrollTop = 0;
   }
@@ -622,6 +624,7 @@
       parts.search.value = '';
     }
     route = history.pop() || { name: 'home' };
+    if (route.name !== 'lyrics') stopLyricsClock();
     renderMain();
   }
 
@@ -640,12 +643,15 @@
     parts.back.hidden = !history.length && !search;
     parts.search.placeholder = route.name === 'get' ? 'Search Deezer for songs to add' : 'Search songs, artists and albums';
     parts.queueBtn.classList.toggle('on', route.name === 'queue');
+    parts.lyricsBtn.classList.toggle('on', route.name === 'lyrics');
+    parts.lyricsBtn.setAttribute('aria-pressed', String(route.name === 'lyrics'));
+    parts.main.classList.toggle('od-main-lyrics', route.name === 'lyrics');
     renderNote();
     if (!library.length) {
       parts.main.replaceChildren(h('p', { class: 'empty', text: loadingLibrary ? 'Loading the library…' : 'The library is empty.' }));
       return;
     }
-    const render = { home: renderHome, songs: renderSongs, artists: renderArtists, artist: renderArtist, albums: renderAlbums, album: renderAlbum, queue: renderQueue, get: renderGet }[route.name] || renderHome;
+    const render = { home: renderHome, songs: renderSongs, artists: renderArtists, artist: renderArtist, albums: renderAlbums, album: renderAlbum, queue: renderQueue, get: renderGet, lyrics: renderLyricsView }[route.name] || renderHome;
     parts.main.replaceChildren(...render());
     markPlaying();
   }
@@ -1135,6 +1141,197 @@
     ].filter(Boolean);
   }
 
+  // ---- Lyrics: the live player's, following this song's own clock ----
+
+  const ly = {
+    token: 0,
+    songId: null, // the song the lyrics are for
+    result: null, // what readLyrics gave, null for none
+    state: 'idle', // idle, loading, ready, none, error
+    lines: [],
+    words: false,
+    active: -1,
+    box: null, // the scrolling lyrics
+    userUntil: 0, // the admin scrolled the lyrics: don't follow along until then
+    frame: 0,
+    timer: 0,
+  };
+
+  async function loadLyrics(song) {
+    const L = app.lyrics;
+    const token = ++ly.token;
+    const wanted = () => token === ly.token;
+    ly.songId = song.id;
+    ly.result = null;
+    ly.state = 'loading';
+    const found = await L.findLyrics(song, wanted).catch(() => ({ failed: true }));
+    if (!wanted()) return;
+    if (found.failed) {
+      ly.state = 'error';
+      return drawLyrics();
+    }
+    ly.result = L.readLyrics(found.data, song.duration);
+    ly.state = ly.result ? 'ready' : 'none';
+    drawLyrics();
+    // Asking can set SyncLRC fetching the word timings: ask once more a little later, as live does
+    const data = found.data;
+    if (!found.fresh || !data || data.type === 'karaoke' || data.instrumental) return;
+    await new Promise((resolve) => { setTimeout(resolve, L.retryMs); });
+    if (!wanted()) return;
+    const again = await L.synclrc(L.lyricsParams(song, song.title), wanted, true).catch(() => null);
+    if (!wanted() || !again || again.type !== 'karaoke') return;
+    const fitted = L.fitLyrics(again, found.versions, song.duration);
+    if (found.versions !== undefined) L.rememberLyrics(found.key, fitted);
+    ly.result = L.readLyrics(fitted, song.duration);
+    drawLyrics();
+  }
+
+  function renderLyricsView() {
+    const song = current();
+    ly.box = h('div', { class: 'lyrics od-lyrics-box', 'data-synced': 'false' });
+    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+      ly.box.addEventListener(type, () => { ly.userUntil = Date.now() + 6000; }, { passive: true });
+    }
+    // Tap a sung line to jump there
+    ly.box.addEventListener('click', (event) => {
+      const el = event.target.closest('.line');
+      const line = el && ly.lines.find((l) => l.el === el);
+      if (!line || line.gap || !audio.src) return;
+      audio.currentTime = Math.max(0, line.start - 0.15);
+      ly.userUntil = 0;
+      if (audio.paused) toggle();
+      syncOdLyrics(true);
+    });
+    parts.lyricsStatus = h('div', { class: 'lyrics-status', 'data-kind': '' }, icon('music'), h('p', { role: 'status' }));
+    parts.lyricsCredit = h('p', { class: 'credit' });
+    parts.lyricsHead = h('header', { class: 'od-lyrics-head' });
+    if (song && song.id !== ly.songId) loadLyrics(song);
+    if (!song) {
+      ly.token += 1;
+      ly.songId = null;
+      ly.state = 'idle';
+    }
+    drawLyrics();
+    startLyricsClock();
+    return [parts.lyricsHead, h('div', { class: 'lyrics-stage od-lyrics-stage' }, parts.lyricsStatus, ly.box), parts.lyricsCredit];
+  }
+
+  function lyricsNote(text, kind) {
+    parts.lyricsStatus.dataset.kind = text ? kind : '';
+    parts.lyricsStatus.querySelector('p').textContent = text;
+  }
+
+  function drawLyrics() {
+    if (!isOpen || route.name !== 'lyrics' || !ly.box) return;
+    const L = app.lyrics;
+    const song = current();
+    parts.lyricsHead.replaceChildren(...(song ? [
+      cover(song.cover, 'od-lyrics-cover'),
+      h('div', { class: 'od-lyrics-meta' }, h('strong', { text: song.title }), h('span', { text: song.artist || '' })),
+    ] : []));
+    ly.lines = [];
+    ly.words = false;
+    ly.active = -1;
+    ly.box.replaceChildren();
+    ly.box.dataset.synced = 'false';
+    ly.box.scrollTop = 0;
+    parts.lyricsCredit.innerHTML = '';
+    if (!song) return lyricsNote('Play a song to see its lyrics here.', 'idle');
+    if (ly.state === 'loading') return lyricsNote('Finding lyrics…', 'loading');
+    if (ly.state === 'error') return lyricsNote('Couldn’t load lyrics right now.', 'error');
+    const result = ly.result;
+    if (!result) return lyricsNote('No lyrics found for this song.', 'none');
+    if (result.instrumental && !result.lines.length && !result.plain) return lyricsNote('Instrumental. Enjoy the music.', 'instrumental');
+    lyricsNote(result.otherVersion ? 'Timed lyrics are only available for a different version of this song, so these won’t follow along.' : '', 'note');
+    parts.lyricsCredit.innerHTML = `${result.words ? 'Word-by-word lyrics' : 'Lyrics'} from <a href="https://synclrc.dev" target="_blank" rel="noopener">SyncLRC</a>`;
+    if (result.lines.length) {
+      ly.lines = L.buildLines(result.lines, song.duration);
+      ly.words = ly.lines.some((line) => line.words.length);
+      ly.box.dataset.synced = 'true';
+      ly.box.append(...ly.lines.map((line) => line.el));
+      syncOdLyrics(true);
+    } else {
+      ly.box.append(L.plainLyrics(result.plain));
+    }
+    startLyricsClock();
+  }
+
+  function syncOdLyrics(instant = false) {
+    const box = ly.box;
+    const timed = ly.lines.length > 0;
+    if (!box) return;
+    box.classList.toggle('syncing', timed);
+    if (!timed) return;
+    const L = app.lyrics;
+    const t = audio.src ? audio.currentTime : state.time;
+    let focus = -1;
+    let reached = -1;
+    ly.lines.forEach((line, i) => {
+      const st = t >= line.end ? 'past' : t >= line.start ? 'active' : '';
+      if (st !== line.state) {
+        line.state = st;
+        line.el.classList.toggle('past', st === 'past');
+        line.el.classList.toggle('active', st === 'active');
+      }
+      if (line.words.length) L.syncWords(line, t);
+      if (line.gap && st === 'active') L.syncGap(line, t);
+      if (st === 'active' && focus < 0) focus = i;
+      if (t >= line.start) reached = i;
+    });
+    if (focus < 0) focus = reached;
+    if (focus === ly.active && !instant) return;
+    ly.active = focus;
+    ly.lines.forEach((line, i) => {
+      const distance = focus < 0 ? Math.min(i + 1, 6) : Math.min(Math.abs(i - focus), 6);
+      if (distance !== line.distance) {
+        line.distance = distance;
+        line.el.style.setProperty('--d', distance);
+      }
+    });
+    const el = ly.lines[focus] && ly.lines[focus].el;
+    if (el && Date.now() > ly.userUntil) {
+      box.scrollTo({
+        top: el.offsetTop + el.offsetHeight / 2 - box.clientHeight * 0.36,
+        behavior: instant || L.reduceMotion ? 'auto' : 'smooth',
+      });
+    }
+  }
+
+  // Every frame while word-by-word lyrics play, otherwise 4 times a second; only while they're shown
+  function lyricsClock() {
+    ly.frame = 0;
+    ly.timer = 0;
+    if (!isOpen || route.name !== 'lyrics') return;
+    syncOdLyrics();
+    if (!ly.lines.length) return;
+    if (ly.words && !audio.paused && !app.lyrics.reduceMotion) ly.frame = requestAnimationFrame(lyricsClock);
+    else ly.timer = setTimeout(lyricsClock, 250);
+  }
+
+  function startLyricsClock() {
+    if (ly.frame || ly.timer) {
+      // already going: a frame loop that should now be slower (or faster) settles on its next turn
+      if (!(ly.timer && ly.words && !audio.paused)) return;
+      clearTimeout(ly.timer);
+      ly.timer = 0;
+    }
+    lyricsClock();
+  }
+
+  function stopLyricsClock() {
+    cancelAnimationFrame(ly.frame);
+    clearTimeout(ly.timer);
+    ly.frame = 0;
+    ly.timer = 0;
+  }
+
+  audio.addEventListener('seeked', () => {
+    if (isOpen && route.name === 'lyrics') {
+      ly.userUntil = 0;
+      syncOdLyrics(true);
+    }
+  });
+
   // ---- The player bar ----
 
   let seeking = false;
@@ -1142,6 +1339,8 @@
   function renderNow() {
     if (!built) return;
     const song = current();
+    if (isOpen && route.name === 'lyrics' && (song ? song.id : null) !== ly.songId) renderMain();
+    if (route.name === 'lyrics') startLyricsClock();
     view.dataset.empty = String(!song);
     const playing = !audio.paused || (loading && wanted);
     parts.play.dataset.state = loading && wanted ? 'loading' : playing ? 'playing' : 'idle';
@@ -1238,6 +1437,7 @@
   function close() {
     if (!isOpen) return;
     isOpen = false;
+    stopLyricsClock();
     stopDownloadsWatch();
     view.classList.remove('open');
     document.body.classList.remove('od-open');

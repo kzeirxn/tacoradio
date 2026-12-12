@@ -109,6 +109,9 @@ An installable web player (PWA) for the Taco Music live stream.
     the sign-in to a plain audio link, so very big files (FLAC, WAV) are slow to start; sending MP3
     or AAC, transcoding if needed, keeps it quick. Until the server has this, the player says so
     and the library can still be browsed.
+    `server/add-song-endpoint.sh` adds it to the now-playing service on the server
+    (`~/autodj/nowplaying/nowplaying.py`): it backs the file up, adds the endpoint (admins only,
+    with seeking, and only files from the music folder), rebuilds the container and tests it.
 - **Get music** (in the library player): search Deezer, hear a 30-second preview, and add songs the
   station doesn't have, downloaded by the station's deemix. Songs already in the library are marked
   (ignoring labels like "Remastered" or "Single Version"), downloads show their progress, and a

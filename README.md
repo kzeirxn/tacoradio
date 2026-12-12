@@ -125,7 +125,7 @@ An installable web player (PWA) for the Taco Music live stream.
       image: node:20-alpine
       restart: unless-stopped
       network_mode: host
-      volumes: ["./deezer-bridge.js:/app/bridge.js:ro"]
+      volumes: ["./deezer-bridge.js:/app/bridge.js:ro"]   # copied from server/ in this repo
       environment:
         PORT: "6596"
         DEEMIX_URL: "http://127.0.0.1:6595"
@@ -136,8 +136,10 @@ An installable web player (PWA) for the Taco Music live stream.
     Then send `https://a.tacogroup.uk/bridge/` to `127.0.0.1:6596` in the web server (nginx:
     `location /bridge/ { proxy_pass http://127.0.0.1:6596; }`).
   - **Where downloads go:** deemix saves to `/downloads/` inside its container. Map that folder
-    into the AutoDJ's music, e.g. `- /root/autodj/music/deezer:/downloads` in deemix's `volumes`, so
-    new songs land in `~/autodj/music/deezer/` and the AutoDJ picks them up. deemix's quality is
+    into the station's music, beside the admin page's uploads (`music/Uploads`):
+    `- /root/autodj/music/Deezer:/downloads` in deemix's `volumes`. New songs then land in
+    `~/autodj/music/Deezer/`, which the AutoDJ (`/music`), the now-playing service (`library.json`)
+    and the announcer all already read. deemix's quality is
     set to 128 kbps MP3 (`maxBitrate` 1); 3 is 320 kbps.
   - **Lock deemix down:** it answers anyone on the internet without a password, so anyone could use
     the station's Deezer account or change its settings. Publish its port on 127.0.0.1 only

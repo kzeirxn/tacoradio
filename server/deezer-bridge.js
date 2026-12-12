@@ -15,6 +15,8 @@
 //   DEEMIX_URL    the deemix instance (http://127.0.0.1:6595)
 //   REQUEST_API   the request service, to check sign-ins (https://icecast.tacogroup.uk/requests)
 //   ALLOW_ORIGIN  the player's address, for CORS (https://music.tacogroup.uk)
+//   DEEZER_ARL    the Deezer login (the "arl" cookie) deemix downloads with. Keep it out of the
+//                 compose file: put DEEZER_ARL=... in ~/autodj/.env, which compose reads.
 
 const http = require('node:http');
 const crypto = require('node:crypto');
@@ -24,6 +26,7 @@ const HOST = process.env.HOST || '127.0.0.1';
 const DEEMIX_URL = (process.env.DEEMIX_URL || 'http://127.0.0.1:6595').replace(/\/$/, '');
 const REQUEST_API = (process.env.REQUEST_API || 'https://icecast.tacogroup.uk/requests').replace(/\/$/, '');
 const ALLOW_ORIGIN = process.env.ALLOW_ORIGIN || 'https://music.tacogroup.uk';
+const DEEZER_ARL = (process.env.DEEZER_ARL || '').trim();
 const TOKEN_TTL_MS = 5 * 60 * 1000; // how long a checked sign-in is trusted before asking again
 const ADDS_PER_MINUTE = 30;
 
@@ -68,10 +71,23 @@ async function deemix(path, { method = 'GET', body } = {}) {
 }
 
 // A fresh session: connect, and log in with the account saved in deemix if it isn't already
+// deemix's login answers: 0 failed, 1 logged in, 2 already logged in, 3 logged in (forced), -1 Deezer unreachable
 async function login() {
   const info = await deemix('connect');
   if (info.currentUser && Object.keys(info.currentUser).length) return;
-  await deemix('loginArl', { method: 'POST', body: {} }).catch(() => {});
+  if (!DEEZER_ARL) {
+    throw Object.assign(new Error('deemix isn’t logged in to Deezer. Set DEEZER_ARL for the Deezer bridge (see the README).'), { status: 502 });
+  }
+  // deemix reads the login from the query in some versions and the body in others: send both
+  const params = new URLSearchParams({ arl: DEEZER_ARL, force: 'true', child: '0' });
+  const reply = await deemix(`loginArl?${params}`, { method: 'POST', body: { arl: DEEZER_ARL, force: true, child: 0 } });
+  const status = Number(reply && reply.status);
+  if (![1, 2, 3].includes(status)) {
+    throw Object.assign(new Error(status === -1
+      ? 'deemix can’t reach Deezer right now.'
+      : 'Deezer turned the login down: the ARL has probably expired. Get a fresh one (see the README).'), { status: 502 });
+  }
+  console.log('Logged deemix in to Deezer');
 }
 
 // ---- Routes ----

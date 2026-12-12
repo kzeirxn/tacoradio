@@ -56,7 +56,9 @@ An installable web player (PWA) for the Taco Music live stream.
   on), always on, or off. Changing it while playing switches streams straight away. If the server
   doesn't have the small stream, the normal one is used.
 - **Layout:** laid out like an app, with five views: Playing, Lyrics, Request, Top and Recent. On
-  phones they're in a tab bar along the bottom; on wide screens, in a sidebar. Playing is the big
+  phones they're in a tab bar along the bottom; on wide screens, in a sidebar with the brand at the
+  top and the live status, listener count and ⋯ menu at its foot. The sidebar collapses to a rail of
+  icons (the button beside the brand), remembered on the device. Playing is the big
   player (the cover above the song on phones, beside it on wide screens). On the other views the
   player shrinks to a bar (above the tab bar on phones, along the bottom on wide screens), and tapping
   it opens Playing again. Only the view in the middle scrolls, and the app opens on Playing.
@@ -90,10 +92,90 @@ An installable web player (PWA) for the Taco Music live stream.
   turns big pieces away); the server turns away duplicates. Each added song is then checked on
   SyncLRC from the admin's browser, within the same limit as the lyrics, so a big batch is checked
   over a few minutes; each row says what was found, and the summary counts songs without timed lyrics.
-- **Look:** a dark, glassy layout, two columns on wide screens. The colours come from the playing
-  song's cover (an accent and two tints, with the cover blurred behind everything); with no cover,
-  the station's own aqua and iris (`BRAND_THEME`). The data saver and the admin page sit in the ⋯
-  menu at the top.
+- **On-demand library player** (`ondemand.js`, for admins signed in on the device): the whole library
+  to play like a music app, opened from **Library player** in the ⋯ menu, the button on the admin
+  page, or `#library`. Home (shuffle everything, recently played, albums and artists to explore),
+  Songs (sort and search, which also finds artists and albums), Artists and Albums pages, and a
+  Queue. Shuffle, repeat (all or one), play next, add to queue, seek, volume, media keys and the
+  lock screen, and a download button for each song. It remembers the queue and where it was. Playing
+  something pauses the live radio, and starting the radio pauses it; closed, it keeps playing in a
+  small player in the corner. Escape clears the search, then closes; space plays and pauses; `/`
+  searches.
+  - **The server has to send the songs:** `GET /requests/admin/song/<id>`, with the same
+    `Authorization: Bearer <token>` as the other admin calls, answering with the audio file itself
+    (`Content-Type: audio/mpeg` and so on; `id` is the one in `library.json`). Anything else gets
+    401 for a bad sign-in, or 404 with `{"ok": false, "error": "..."}` for an unknown song. The
+    player downloads each song whole (and the next one ahead of time) because a browser can't add
+    the sign-in to a plain audio link, so very big files (FLAC, WAV) are slow to start; sending MP3
+    or AAC, transcoding if needed, keeps it quick. Until the server has this, the player says so
+    and the library can still be browsed.
+- **Get music** (in the library player): search Deezer, hear a 30-second preview, and add songs the
+  station doesn't have, downloaded by the station's deemix. Songs already in the library are marked
+  (ignoring labels like "Remastered" or "Single Version"), downloads show their progress, and a
+  library search that finds nothing offers to look on Deezer instead. It goes through the **Deezer
+  bridge** (`server/deezer-bridge.js`, `DEEZER_BRIDGE` at the top of `app.js`; empty hides the page),
+  because deemix can't be called from the website (no CORS) and shouldn't be open to everyone.
+  The bridge only lets in admins (it checks their sign-in with the request service) and only
+  searches, adds single tracks (at most 30 a minute) and reads the download list.
+  - **Running it:** deemix and the bridge run with the AutoDJ, as two services in
+    `~/autodj/docker-compose.yml` on its Docker network (the bridge reaches deemix as
+    `http://deemix:6595`). Both are published on 127.0.0.1 only; the web server sends
+    `https://a.tacogroup.uk/bridge/` to `127.0.0.1:6596`, or to `deezer-bridge:6596` from a proxy
+    container on the same network. `deezer-bridge.js` is copied from `server/` here into `~/autodj/`.
+    ```yaml
+    deemix:
+      image: registry.gitlab.com/bockiii/deemix-docker:latest
+      container_name: deemix
+      environment:
+        - PUID=1000
+        - PGID=1000
+        - UMASK_SET=022
+        - DEEMIX_SINGLE_USER=true
+      ports:
+        - "127.0.0.1:6595:6595"
+      volumes:
+        - ./deemix:/config            # deemix's settings and Deezer login
+        - ./music/Deezer:/downloads   # downloads go straight into the station's music
+      networks:
+        media-network:
+      restart: unless-stopped
+
+    deezer-bridge:
+      image: public.ecr.aws/docker/library/node:20-alpine   # Docker's official Node image, from AWS's copy
+      container_name: deezer-bridge
+      user: "65534:65534"
+      command: ["node", "/app/bridge.js"]
+      environment:
+        - HOST=0.0.0.0
+        - PORT=6596
+        - DEEMIX_URL=http://deemix:6595
+        - REQUEST_API=https://icecast.tacogroup.uk/requests
+        - ALLOW_ORIGIN=https://music.tacogroup.uk
+      ports:
+        - "127.0.0.1:6596:6596"
+      volumes:
+        - ./deezer-bridge.js:/app/bridge.js:ro
+      depends_on:
+        - deemix
+      networks:
+        media-network:
+      restart: unless-stopped
+    ```
+  - **Where downloads go:** deemix saves to `/downloads/` inside its container. Map that folder
+    into the station's music, beside the admin page's uploads (`music/Uploads`):
+    `- /root/autodj/music/Deezer:/downloads` in deemix's `volumes`. New songs then land in
+    `~/autodj/music/Deezer/` (the `./music/Deezer:/downloads` volume above), which the AutoDJ
+    (`/music`), the now-playing service (`library.json`) and the announcer all already read. deemix's quality is
+    set to 128 kbps MP3 (`maxBitrate` 1); 3 is 320 kbps.
+  - **Keep deemix private:** it has no password of its own, so anyone who reaches it can use the
+    station's Deezer account or change its settings. The services above publish it on 127.0.0.1
+    only; put a password on `a.tacogroup.uk` for everything but `/bridge/`.
+- **Look:** a quiet, neutral dark layout (solid surfaces, thin borders, no glass), set in Inter, with
+  one stroked icon set ([Lucide](https://lucide.dev), ISC licence) drawn once as a sprite at the top
+  of `index.html` and reused everywhere, the admin page included. The accent comes from the playing
+  song's cover; with no cover, the station's aqua (`BRAND_THEME`). The blurred cover shows clearly
+  behind Playing and the full-screen lyrics, and is dimmed right down (and drawn at 15 frames a
+  second) behind the other views. The data saver and the admin page sit in the ⋯ menu.
 
 These are set at the top of `app.js`.
 
@@ -145,9 +227,11 @@ used while connecting.
 |---|---|
 | `index.html`, `styles.css`, `app.js` | The player |
 | `admin.js` | The station admin page, loaded when it's opened |
+| `ondemand.js` | The on-demand library player for admins, loaded when it's opened |
+| `server/deezer-bridge.js` | Runs on the server: lets the library player search Deezer and add songs through deemix |
 | `manifest.webmanifest` | App name, colours and icons for installing |
 | `sw.js` | Service worker: always loads the latest app, and keeps a copy so it opens offline |
-| `fonts/` | Bricolage Grotesque, the display font, bundled so it works offline (SIL Open Font License, see `fonts/OFL.txt`) |
+| `fonts/` | Inter, the app's font, bundled so it works offline (SIL Open Font License, see `fonts/OFL.txt`) |
 | `icons/` | `logo.svg` is the Taco logo; `icon.svg` and `icon-maskable.svg` put it on the aqua-to-iris gradient, and the PNGs are rendered from those |
 
 ## Hosting

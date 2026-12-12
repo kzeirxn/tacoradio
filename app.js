@@ -17,6 +17,9 @@ const REQUEST_API = 'https://icecast.tacogroup.uk/requests';
 const LIVE_URL = `${REQUEST_API}/live`;
 const LIKE_API = `${REQUEST_API}/like`;
 const CHARTS_URL = `${REQUEST_API}/charts`;
+// The Deezer bridge (server/deezer-bridge.js), for adding songs from Deezer in the library player.
+// Empty to hide "Get music".
+const DEEZER_BRIDGE = 'https://a.tacogroup.uk/bridge';
 // How often to check the feed: without live updates often enough that a skipped song shows up
 // within a couple of seconds; with them, just for the listener count and recently played
 const POLL_MS = 2000;
@@ -121,6 +124,7 @@ const els = {
   chartsEmpty: $('charts-empty'),
   notifyOffer: $('notify-offer'),
   adminOpen: $('admin-open'),
+  libraryOpen: $('library-open'),
   adminView: $('admin-view'),
 };
 
@@ -366,6 +370,8 @@ function connectMediaSource() {
 }
 
 function play() {
+  if (window.TacoOnDemand) window.TacoOnDemand.pause();
+  claimMediaSession();
   wantPlaying = true;
   clearTimeout(retryTimer);
   els.notice.textContent = '';
@@ -478,11 +484,17 @@ audio.addEventListener('pause', () => {
 audio.addEventListener('error', reconnect);
 audio.addEventListener('ended', reconnect);
 
-if (hasMediaSession) {
-  for (const [action, handler] of [['play', play], ['pause', stop], ['stop', stop]]) {
+// The lock screen and media keys control the live radio (the on-demand player takes them while it plays)
+function claimMediaSession() {
+  if (!hasMediaSession) return;
+  const handlers = [['play', play], ['pause', stop], ['stop', stop],
+    ['nexttrack', null], ['previoustrack', null], ['seekto', null], ['seekbackward', null], ['seekforward', null]];
+  for (const [action, handler] of handlers) {
     try { navigator.mediaSession.setActionHandler(action, handler); } catch { /* not supported */ }
   }
+  if (typeof feed !== 'undefined' && feed) updateMediaSession(feed.now_playing);
 }
+claimMediaSession();
 
 // iOS ignores page volume control, so only offer the slider elsewhere
 if (isIOS) els.volumeRow.hidden = true;
@@ -683,8 +695,11 @@ function listenForBeat(t, dt) {
 
 function drawAmbient(t) {
   ambient.frame = 0;
-  // Phones redraw at most 30 times a second, to save battery
-  if (isMobile && ambient.last && t - ambient.last < 30 && ambient.beat < 0.05) {
+  // Phones redraw at most 30 times a second, to save battery; behind the other views, where the
+  // background is dimmed right down, every device does at most 15
+  const backdropDimmed = els.app.dataset.view !== 'playing' && !document.body.classList.contains('lyrics-open');
+  const minGap = backdropDimmed ? 64 : isMobile ? 30 : 0;
+  if (minGap && ambient.last && t - ambient.last < minGap && ambient.beat < 0.05) {
     ambient.frame = requestAnimationFrame(drawAmbient);
     return;
   }
@@ -1000,7 +1015,6 @@ function applyTheme(theme) {
   style.setProperty('--tint-2', theme.tint2);
   style.setProperty('--accent', theme.accent);
   style.setProperty('--accent-ink', theme.ink);
-  els.themeColor.setAttribute('content', theme.tint1);
 }
 
 function loadImage(src, cors) {
@@ -2346,6 +2360,7 @@ function openAdmin() {
   }
   adminLoading.then(() => window.TacoAdmin.open({
     api: REQUEST_API, libraryUrl: LIBRARY_URL, formatTime, makeThumb, makeText, toast, lyricsCheck,
+    openLibrary: () => openLibraryPlayer(),
     library: (fresh) => loadLibrary(fresh).then(() => library || []),
     nowPlaying: () => feed && feed.now_playing,
     history: () => (feed && feed.history) || [],
@@ -2353,7 +2368,49 @@ function openAdmin() {
 }
 
 els.adminOpen.addEventListener('click', openAdmin);
+
+// ---- On-demand library player (signed-in admins only; see ondemand.js) ----
+
+let onDemandLoading = null;
+const isAdmin = () => {
+  try { return !!localStorage.getItem('taco-admin-token'); } catch { return false; }
+};
+
+function openLibraryPlayer() {
+  if (!isAdmin()) {
+    toast('Sign in on the admin page to use the library player.');
+    openAdmin();
+    return;
+  }
+  if (!onDemandLoading) {
+    onDemandLoading = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'ondemand.js';
+      script.onload = resolve;
+      script.onerror = () => {
+        onDemandLoading = null;
+        reject(new Error('ondemand.js'));
+      };
+      document.head.append(script);
+    });
+  }
+  onDemandLoading.then(() => window.TacoOnDemand.open({
+    api: REQUEST_API, bridge: DEEZER_BRIDGE, formatTime, makeThumb, toast, openAdmin,
+    library: (fresh) => loadLibrary(fresh).then(() => library || []),
+    stopLive: () => { if (wantPlaying) stop(); },
+    playLive: () => { if (!wantPlaying) play(); selectTab('playing'); },
+  })).catch(() => toast('Couldn’t open the library player. Check your connection.'));
+}
+
+// The menu offers it only to admins who are signed in on this device
+const showLibraryItem = () => { els.libraryOpen.hidden = !isAdmin(); };
+showLibraryItem();
+els.moreBtn.addEventListener('click', showLibraryItem, true);
+window.addEventListener('storage', showLibraryItem);
+els.libraryOpen.addEventListener('click', openLibraryPlayer);
+
 if (location.hash === '#admin') openAdmin();
+if (location.hash === '#library') openLibraryPlayer();
 
 // ---- Tabs ----
 
@@ -2392,6 +2449,23 @@ tabs.forEach((t, i) => {
 });
 selectTab('playing');
 try { localStorage.removeItem('taco-tab'); } catch { /* storage unavailable */ }
+
+// ---- Sidebar (wide screens): full, or collapsed to a rail of icons ----
+
+const sidebarToggle = $('sidebar-toggle');
+
+function setSidebar(collapsed, save) {
+  if (collapsed) els.app.dataset.sidebar = 'collapsed';
+  else delete els.app.dataset.sidebar;
+  sidebarToggle.setAttribute('aria-pressed', String(collapsed));
+  const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  sidebarToggle.setAttribute('aria-label', label);
+  sidebarToggle.title = label;
+  if (save) try { localStorage.setItem('taco-sidebar', collapsed ? 'collapsed' : 'full'); } catch { /* storage unavailable */ }
+}
+
+try { setSidebar(localStorage.getItem('taco-sidebar') === 'collapsed', false); } catch { setSidebar(false, false); }
+sidebarToggle.addEventListener('click', () => setSidebar(els.app.dataset.sidebar !== 'collapsed', true));
 
 // The player bar (on the other views) opens the big player, except where a button was pressed
 els.player.addEventListener('click', (event) => {

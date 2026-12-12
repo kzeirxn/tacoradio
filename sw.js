@@ -1,19 +1,20 @@
 // Caches the app itself so it still opens without a connection.
 // The stream and the now-playing feed live on another domain and always go to the network.
-const CACHE = 'taco-music-v25';
+const CACHE = 'taco-music-v28';
 const APP_FILES = [
   './',
   './index.html',
   './styles.css',
   './app.js',
   './admin.js',
+  './ondemand.js',
   './manifest.webmanifest',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
-  './fonts/bricolage-grotesque-latin.woff2',
+  './fonts/inter-latin.woff2',
 ];
 
 self.addEventListener('install', (event) => {

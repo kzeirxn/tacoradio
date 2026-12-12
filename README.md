@@ -141,7 +141,7 @@ An installable web player (PWA) for the Taco Music live stream.
       restart: unless-stopped
 
     deezer-bridge:
-      image: node:20-alpine
+      image: public.ecr.aws/docker/library/node:20-alpine   # Docker's official Node image, from AWS's copy
       container_name: deezer-bridge
       user: "65534:65534"
       command: ["node", "/app/bridge.js"]
